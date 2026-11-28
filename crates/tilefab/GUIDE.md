@@ -10,6 +10,7 @@ example compiles on its own (they are checked by `cargo test`). New to tilefab? 
 - [Printing above the viewport](#printing-above-the-viewport)
 - [Several rows and a variable height](#several-rows-and-a-variable-height)
 - [The line widget](#the-line-widget)
+- [Writing your own widget](#writing-your-own-widget)
 - [Keyboard input](#keyboard-input)
 - [A real event loop: background work and threads](#a-real-event-loop-background-work-and-threads)
 - [A prompt with the line editor](#a-prompt-with-the-line-editor)
@@ -316,6 +317,52 @@ number…) and keeps the previous value.
 **Date and time.** `D` and `T` show a `WallTime`, given by `set_time`: tilefab has no clock and
 no time-zone database. Fill its fields from the clock crate of your choice (`jiff`, `chrono`,
 `time`).
+
+## Writing your own widget
+
+Anything that implements `Widget` can be given to `frame.render_widget`. The trait has one
+method, `render(self, area, buf)`: draw into the cells of `area`, never outside it. `Buffer`
+writes text with `set_string` and `set_stringn` (at most a given number of columns, never half
+a wide character) and styles a rectangle with `set_style`. Coordinates are absolute: start
+from `area.x` and `area.y`, not from 0.
+
+```rust
+use tilefab::{Buffer, Color, Rect, Style, Widget};
+
+/// A gauge: a label, then a bar that fills the rest of the first row.
+struct Gauge<'a> {
+    label: &'a str,
+    percent: u16,
+}
+
+// On a reference, so that the gauge is kept and drawn again at the next frame.
+impl Widget for &Gauge<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        if area.is_empty() {
+            return;
+        }
+        // The label, cut at the width of the area; `x` is the column after it.
+        let (x, y) =
+            buf.set_stringn(area.x, area.y, self.label, usize::from(area.width), Style::new());
+        let free = usize::from(area.right() - x);
+        let filled = free * usize::from(self.percent.min(100)) / 100;
+        let (x, y) = buf.set_string(x, y, &"█".repeat(filled), Style::new().fg(Color::Green));
+        buf.set_string(x, y, &"░".repeat(free - filled), Style::new());
+    }
+}
+
+fn main() {
+    let gauge = Gauge { label: "disk ", percent: 50 };
+    let mut buf = Buffer::empty(Rect::new(0, 0, 15, 1));
+    (&gauge).render(buf.area(), &mut buf);
+    assert_eq!(buf.lines()[0], "disk █████░░░░░");
+}
+```
+
+In an application, `terminal.draw(|frame| frame.render_widget(&gauge, frame.area()))?` draws
+it like any other widget, and `Layout` gives each widget its own area. A widget whose drawing
+depends on state kept by the caller between frames (a selection, a scroll offset) implements
+`StatefulWidget` instead, drawn with `frame.render_stateful_widget(widget, area, &mut state)`.
 
 ## Keyboard input
 

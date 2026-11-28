@@ -11,9 +11,6 @@ cd hello-tilefab
 cargo add tilefab
 ```
 
-> tilefab is not on crates.io yet. Until its first release, add it from the repository instead:
-> `cargo add tilefab --git https://github.com/tilefab/tilefab`.
-
 ## 2. Write the program
 
 Replace `src/main.rs` with:

@@ -20,12 +20,17 @@ shows everything at once.
 
 ## Install and run
 
-Not on crates.io yet: run it from a clone of the repository, or install it from there.
+```sh
+cargo install widget-demo
+widget-demo
+```
+
+Or from a clone of the repository:
 
 ```sh
 git clone https://github.com/tilefab/tilefab
 cd tilefab
-cargo run                               # or: cargo install --path apps/widget-demo, then widget-demo
+cargo run
 ```
 
 To hand a built binary to someone else, use `tools/dist.sh` (`target/dist/release/widget-demo`):

@@ -51,33 +51,16 @@ step cargo deny --locked check
 # The fuzz crate has its own Cargo.lock: libfuzzer-sys builds C++ (libFuzzer) in its build.rs.
 step cargo deny --locked --manifest-path fuzz/Cargo.toml check
 
-# The library crates, in the order of their dependencies (the applications are never published).
+# The library crates, in the order of their dependencies.
 LIBRARIES=(-p tilefab-core -p tilefab-term -p tilefab-widget -p tilefab-input -p tilefab)
 
-# Packaging: each library crate is built from its own archive, as `cargo publish` will do
-# (files read by `include_str!`, the `LICENSE` links, versions of the path dependencies).
-# Until the first release, the crates are `publish = false`, with which cargo looks for the
-# workspace crates on crates.io instead of packaging them together: the check runs on a copy
-# of the tracked and new files, where the root `publish = false` becomes `publish = true`.
-# A tracked file deleted without `git rm` is still listed by `git ls-files --cached`: only
-# the paths that exist (or are links) are copied, as `cargo package` would see them.
-# It needs the network (the crates.io index). Remove the copy once `publish = false` is gone.
-package_copy=$(mktemp -d)
-trap 'rm -rf "$package_copy"' EXIT
-git ls-files -z --cached --others --exclude-standard --deduplicate |
-    while IFS= read -r -d '' path; do
-        if [[ -e $path || -L $path ]]; then printf '%s\0' "$path"; fi
-    done |
-    tar --null -T - -cf - | tar -xf - -C "$package_copy"
-sed -i.orig 's/^publish = false$/publish = true/' "$package_copy/Cargo.toml"
-if ! grep -q '^publish = true$' "$package_copy/Cargo.toml"; then
-    echo "error: no 'publish = false' line in the root Cargo.toml: update this step" >&2
-    exit 1
-fi
-# The builds go to this project's target directory, to be reused from one run to the next.
-package_target="$PWD/target/package-check"
-(cd "$package_copy" && export CARGO_TARGET_DIR="$package_target" &&
-    step cargo package --locked "${LIBRARIES[@]}")
+# Packaging: each published crate (the libraries and the demo) is built from its own archive,
+# as `cargo publish` will do (files read by `include_str!`, the `LICENSE` links, versions of
+# the path dependencies). Cargo packages the workspace crates together, so a crate whose
+# dependencies are not on crates.io yet is checked too. `--allow-dirty`: the check also runs
+# on a work in progress; `cargo publish` itself still refuses uncommitted changes.
+# It needs the network (the crates.io index).
+step cargo package --locked --allow-dirty "${LIBRARIES[@]}" -p widget-demo
 
 # API compatibility with the last release (the newest `v*` tag): a breaking change needs a new
 # version (0.1 → 0.2). Each crate is checked on its own: the façade's re-exports are covered

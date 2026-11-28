@@ -83,11 +83,11 @@ cargo test --profile ci       # release build with overflow checks: the debug-on
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 cargo deny check                # advisories, bans, licenses (see deny.toml), sources
 cargo deny --manifest-path fuzz/Cargo.toml check   # the same for the fuzz crate (own Cargo.lock)
-cargo package -p tilefab-core … -p tilefab          # each library crate built from its archive, as `cargo publish` will
+cargo package -p tilefab-core … -p tilefab -p widget-demo   # each published crate built from its archive, as `cargo publish` will
 cargo semver-checks -p tilefab-core … --baseline-rev <last v* tag>   # no breaking change without a new version
 ```
 
-The packaging check runs on a copy of the workspace where the root `publish = false` becomes `publish = true`: with `publish = false`, cargo looks for the unpublished workspace crates on crates.io. It needs the network (the crates.io index). `cargo semver-checks` compares each library crate with the newest `v*` tag, and is skipped as long as there is none: before the first release, breaking changes go to the CHANGELOG (“Changed (breaking)”) only. A new toolchain may need a newer `cargo-semver-checks` (rustdoc JSON format): update its version in `tools/ci.sh` and `.github/workflows/ci.yml` with `rust-toolchain.toml`.
+The packaging check needs the network (the crates.io index); `tools/ci.sh` runs it with `--allow-dirty`, so that it also checks uncommitted work. `cargo semver-checks` compares each library crate with the newest `v*` tag, and is skipped as long as there is none. A new toolchain may need a newer `cargo-semver-checks` (rustdoc JSON format): update its version in `tools/ci.sh` and `.github/workflows/ci.yml` with `rust-toolchain.toml`.
 
 The workflow `.github/workflows/advisories.yml` checks the RustSec advisories again every Monday, for both lock files, so that an advisory published on a dependency already locked does not wait for the next push; it can also be started by hand from the Actions tab.
 
@@ -146,6 +146,27 @@ The corpus and the crashes stay local (`fuzz/corpus/`, `fuzz/artifacts/`). `tool
 The frame commit tests (`crates/tilefab-term/src/inline_tests.rs`) replay the emitted bytes in a small terminal simulator (`crates/tilefab-term/src/sim.rs`): they cover every case of the placement rule, both scroll modes, lines inserted in batches and resizing.
 
 `tools/record_check.sh` films the Terminal.app or iTerm2 window and `tools/frames_check.py` analyzes the video frame by frame (transient frames, blank lines, needless rewrites). It requires the macOS "Screen Recording" and "Automation" permissions.
+
+## Releasing
+
+The library crates and `widget-demo` share one version (`version` in the root `Cargo.toml`);
+`quickstart` is never published. For a new version:
+
+1. Choose the number: in `0.x`, a breaking change needs a new minor version (0.1 → 0.2), which
+   `cargo semver-checks` enforces against the last tag.
+2. Set it in the root `Cargo.toml`, in both `[workspace.package]` and `[workspace.dependencies]`,
+   then run `cargo check` to update `Cargo.lock`.
+3. In `CHANGELOG.md`, move the `[Unreleased]` entries to a new `[x.y.z] - YYYY-MM-DD` section and
+   update the comparison links at the bottom.
+4. Merge it to `main` with a green CI, then, from an up-to-date `main` with no uncommitted
+   change: `cargo publish --workspace --dry-run`, then `cargo publish --workspace`, which
+   publishes the crates in the order of their dependencies.
+5. Tag the release commit and push the tag: `git tag -a vX.Y.Z -m "tilefab X.Y.Z"`,
+   `git push origin vX.Y.Z`.
+
+The crates are owned on crates.io by the maintainers and by a team of the `tilefab` GitHub
+organization (`cargo owner --add github:tilefab:<team> <crate>`), so that publishing does not
+depend on a single account.
 
 ## License
 
