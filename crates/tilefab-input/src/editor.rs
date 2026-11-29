@@ -45,6 +45,9 @@ pub struct EditorConfig {
     /// A line that starts with a space is not recorded in the history (default true). Only
     /// applies to automatic recording ([`auto_history`](Self::auto_history)).
     pub history_ignore_space: bool,
+    /// Ctrl+C clears the line being edited (default true), as in readline and the shells; the
+    /// text is returned in [`EditorEvent::Interrupt`]. When false, the line is kept.
+    pub interrupt_clears_line: bool,
     /// Show hints (autosuggestions) after the line (default true).
     pub hints: bool,
     /// Tab accepts the whole hint when completion has nothing to do (no completer, no
@@ -93,6 +96,13 @@ impl EditorConfig {
         self
     }
 
+    /// Set [`interrupt_clears_line`](Self::interrupt_clears_line).
+    #[must_use]
+    pub const fn interrupt_clears_line(mut self, clears: bool) -> Self {
+        self.interrupt_clears_line = clears;
+        self
+    }
+
     /// Set [`hints`](Self::hints).
     #[must_use]
     pub const fn hints(mut self, hints: bool) -> Self {
@@ -130,6 +140,7 @@ impl Default for EditorConfig {
             history_capacity: history::DEFAULT_CAPACITY,
             auto_history: true,
             history_ignore_space: true,
+            interrupt_clears_line: true,
             hints: true,
             tab_accepts_hint: false,
             menu_max_rows: 5,
@@ -150,8 +161,13 @@ pub enum EditorEvent {
     Changed,
     /// Enter: the submitted line. The editor is empty again.
     Submit(String),
-    /// Ctrl+C in normal mode.
-    Interrupt,
+    /// Ctrl+C in normal mode, with the text that was on the line (empty if none). With
+    /// [`EditorConfig::interrupt_clears_line`] (the default), the line is now empty, as in
+    /// readline and the shells; the abandoned text is not recorded in the history.
+    Interrupt {
+        /// The text of the line when Ctrl+C was pressed.
+        abandoned: String,
+    },
     /// Ctrl+D on an empty line.
     Eof,
 }
@@ -756,7 +772,7 @@ impl LineEditor {
                     .map_or(EditorEvent::Ignored, |s| self.restore(&s))
             }
             Command::Submit => self.submit(),
-            Command::Interrupt => EditorEvent::Interrupt,
+            Command::Interrupt => self.interrupt(),
             Command::HistoryPrevious => self.recall(Recall::Older, true),
             Command::HistoryNext => self.recall(Recall::Newer, true),
             Command::HistoryPreviousAll => self.recall(Recall::Older, false),
@@ -1038,6 +1054,18 @@ impl LineEditor {
         self.edit(Step::Single, |b| {
             b.replace(cursor..end, &converted);
         })
+    }
+
+    /// Ctrl+C: hand the line over as abandoned and, by default, start a new, empty one.
+    fn interrupt(&mut self) -> EditorEvent {
+        let abandoned = self.buffer.value().to_string();
+        if self.config.interrupt_clears_line && !abandoned.is_empty() {
+            self.buffer.clear();
+            self.undo.clear();
+            self.line_changed();
+            self.scroll = 0;
+        }
+        EditorEvent::Interrupt { abandoned }
     }
 
     /// Enter: hand the line over and start a new, empty one.

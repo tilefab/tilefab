@@ -37,6 +37,13 @@ break the API).
 - `Session` (`signals`): after `finish`, SIGTERM and SIGHUP end the process at once with their
   exit code, instead of being ignored for the rest of the process.
 
+### Changed
+
+- Ctrl+C abandons the line, readline-style: `EditorEvent::Interrupt { abandoned }` and
+  `SessionEvent::Interrupted { abandoned }` carry the text that was on the line, which is
+  cleared (`EditorConfig::interrupt_clears_line`, default true) and never recorded in the
+  history; the session prints it above with `^C`.
+
 ## [0.1.0] - 2026-11-28
 
 First release. The changes made before it, while nothing was published, are in the git history.

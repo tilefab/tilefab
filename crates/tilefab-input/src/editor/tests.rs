@@ -274,7 +274,12 @@ fn submit_returns_the_line_and_clears_undo() {
     );
     assert_eq!(shown(&e), "|");
     assert_eq!(e.execute(Command::Undo), EditorEvent::Ignored);
-    assert_eq!(run("|", Command::Interrupt).0, EditorEvent::Interrupt);
+    assert_eq!(
+        run("|", Command::Interrupt).0,
+        EditorEvent::Interrupt {
+            abandoned: String::new()
+        }
+    );
 }
 
 #[test]
@@ -334,7 +339,9 @@ fn default_bindings_for_submit_interrupt_eof_yank_and_undo() {
     }
     assert_eq!(
         editor("x|").handle_key(key(Char('c'), ctrl)),
-        EditorEvent::Interrupt
+        EditorEvent::Interrupt {
+            abandoned: "x".into()
+        }
     );
     assert_eq!(
         editor("|").handle_key(key(Char('d'), ctrl)),
@@ -1247,4 +1254,30 @@ fn add_history_appends_to_the_history_file() {
     let _ = e.execute(Command::Submit);
     assert!(e.add_history("ls -l"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "ls -l\n");
+}
+
+#[test]
+fn ctrl_c_abandons_the_line_like_readline() {
+    let (event, line) = run("lib s|c", Command::Interrupt);
+    assert_eq!(
+        event,
+        EditorEvent::Interrupt {
+            abandoned: "lib sc".into()
+        }
+    );
+    assert_eq!(line, "|");
+    let mut e = editor("lib sc|");
+    let _ = e.execute(Command::Interrupt);
+    assert!(e.history().is_empty(), "the abandoned text is not recorded");
+    assert_eq!(e.execute(Command::Undo), EditorEvent::Ignored);
+    // Kept on request.
+    let mut e = LineEditor::new(EditorConfig::default().interrupt_clears_line(false));
+    type_text(&mut e, "lib sc");
+    assert_eq!(
+        e.execute(Command::Interrupt),
+        EditorEvent::Interrupt {
+            abandoned: "lib sc".into()
+        }
+    );
+    assert_eq!(shown(&e), "lib sc|");
 }

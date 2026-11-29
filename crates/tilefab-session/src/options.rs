@@ -154,8 +154,14 @@ pub enum SessionEvent {
         /// New height, in rows.
         rows: u16,
     },
-    /// Ctrl+C in normal editing mode.
-    Interrupted,
+    /// Ctrl+C in normal editing mode. The line was cleared (unless
+    /// [`EditorConfig::interrupt_clears_line`] is off) and, with
+    /// [`echo_submitted`](SessionOptions::echo_submitted), printed above with a `^C` mark,
+    /// as bash does.
+    Interrupted {
+        /// The text that was on the line (empty if none). Never recorded in the history.
+        abandoned: String,
+    },
     /// Ctrl+D on an empty line.
     Eof,
     /// A termination signal: the application should [`finish`](crate::Session::finish) and
