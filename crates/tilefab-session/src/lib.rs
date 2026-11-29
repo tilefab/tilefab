@@ -19,6 +19,7 @@ mod session;
 mod shared;
 #[cfg(feature = "signals")]
 mod signals;
+mod status;
 #[cfg(any(test, feature = "testing"))]
 mod testing;
 mod writer;
@@ -30,6 +31,7 @@ pub use options::{AfterClose, DEFAULT_OUTPUT_BUDGET, SessionEvent, SessionOption
 pub use session::Session;
 #[cfg(feature = "signals")]
 pub use signals::{FORCE_EXIT_GRACE, SecondSignal, Signal};
+pub use status::StatusRow;
 #[cfg(any(test, feature = "testing"))]
 pub use testing::{CapturedLines, SimulatedTerminal};
 pub use writer::SessionWriter;
@@ -44,4 +46,5 @@ const _: () = {
     assert_static::<SessionWriter>();
     assert_send_sync::<SessionEvent>();
     assert_send_sync::<SessionOptions>();
+    assert_send_sync::<StatusRow>();
 };

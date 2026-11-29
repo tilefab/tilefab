@@ -629,6 +629,7 @@ dependencies = [
  "tilefab-core",
  "tilefab-input",
  "tilefab-term",
+ "tilefab-widget",
  "tokio",
  "tracing",
  "tracing-subscriber",

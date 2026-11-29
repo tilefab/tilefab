@@ -7,7 +7,8 @@ the library, read the [quickstart](crates/tilefab/QUICKSTART.md) and the
 Ground rules:
 
 - the crates only depend downward (`tilefab-core` ← `tilefab-term`, `tilefab-widget`,
-  `tilefab-input` ← `tilefab-session` (on `term` and `input`) ← `tilefab` ← the applications):
+  `tilefab-input` ← `tilefab-session` (on `term`, `input` and, with its `widget` feature,
+  `widget`) ← `tilefab` ← the applications):
   never add an upward or sideways dependency;
 - the documentation, the code comments and every message of the code are in English;
 - every example of `crates/tilefab/QUICKSTART.md` and `crates/tilefab/GUIDE.md` is compiled by
@@ -47,7 +48,7 @@ In the demo, a single UI loop owns the `Terminal`; nothing else writes to stdout
 | `crates/tilefab-term` | `backend`: ANSI sequences on a `W: Write` (cells, cursor, erasing, scroll regions); `terminal`: `Terminal` and `Frame` (diff with the previous frame, cursor, viewport); `viewport`: `Viewport` (full screen or inline), `ScrollMode`, commit placement rule; `init`: `TerminalGuard` (raw mode, alternate screen), panic hook; `DefaultTerminal` and `init_inline` / `init_fullscreen` (setup and restoration in one call); `poll_key`, `is_ctrl_c` | `tilefab-core`, crossterm |
 | `crates/tilefab-widget` | `LineWidget`: a one-line widget composed from a description string and lists of values, laid out again at every draw; drawn in a `Buffer` without I/O | `tilefab-core` |
 | `crates/tilefab-input` | `LineEditor`: prompt line editor (keymap, kill ring, undo, horizontal scrolling), without terminal I/O | crossterm (events), `tilefab-core` |
-| `crates/tilefab-session` | `Session`: the prompt session (an owner thread for the terminal and the editor, a keyboard thread, cloneable `SessionWriter`s with backpressure, awaitable `SessionEvent`s, termination signals with the `signals` feature); `testing`: a simulated session | `tilefab-term`, `tilefab-input`, `tilefab-core`, crossterm, `tokio::sync` |
+| `crates/tilefab-session` | `Session`: the prompt session (an owner thread for the terminal and the editor, a keyboard thread, cloneable `SessionWriter`s with backpressure, awaitable `SessionEvent`s, status rows, termination signals with the `signals` feature); `testing`: a simulated session | `tilefab-term`, `tilefab-input`, `tilefab-core`, `tilefab-widget` (optional), crossterm, `tokio::sync` |
 | `crates/tilefab` | façade: re-exports all of the above under `tilefab::…`; features `widget` and `input` (on by default), `tokio` and `signals` (the session) | the crates above |
 | `apps/quickstart` | the program of the quickstart | `tilefab` |
 | `apps/widget-demo` | the demo application (binary `widget-demo`) | `tilefab` |
