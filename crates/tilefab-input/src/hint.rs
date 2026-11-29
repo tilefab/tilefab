@@ -11,6 +11,13 @@ pub trait Hinter: Send {
     fn hint(&self, line: &str, history: &History) -> Option<String>;
 }
 
+/// A boxed hinter (`Box<dyn Hinter>`) is a hinter too.
+impl<H: Hinter + ?Sized> Hinter for Box<H> {
+    fn hint(&self, line: &str, history: &History) -> Option<String> {
+        (**self).hint(line, history)
+    }
+}
+
 /// The default hinter: the rest of the newest history entry that starts with the line
 /// and is longer than it.
 ///

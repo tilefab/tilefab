@@ -177,6 +177,7 @@ impl<S: Screen> Owner<S> {
                 }
                 Item::History(line) => {
                     self.editor.add_history(&line);
+                    self.keep_history_error();
                 }
                 Item::ClearScreen => self.entries.push_back(Entry {
                     rows: VecDeque::new(),
@@ -208,6 +209,8 @@ impl<S: Screen> Owner<S> {
     fn editor_event(&mut self, event: EditorEvent) {
         match event {
             EditorEvent::Submit(line) => {
+                // Recorded by the editor (`auto_history`): its file may have failed.
+                self.keep_history_error();
                 if self.echo {
                     let mut echo = self.prompt.clone();
                     echo.spans.push(Span::raw(line.clone()));
@@ -381,6 +384,17 @@ impl<S: Screen> Owner<S> {
             self.shared.release(entry.bytes);
         }
         undrawn
+    }
+
+    /// Copy an error writing the history file where `Session::take_history_error` finds it.
+    fn keep_history_error(&mut self) {
+        if let Some(error) = self.editor.take_history_error() {
+            *self
+                .shared
+                .history_error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
+        }
     }
 
     /// Record the first error of the session and report it once through `next_event`.

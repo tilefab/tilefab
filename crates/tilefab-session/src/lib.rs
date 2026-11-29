@@ -40,11 +40,13 @@ pub use writer::SessionWriter;
 // broke that.
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
+    const fn assert_send<T: Send>() {}
     const fn assert_static<T: 'static>() {}
     assert_send_sync::<Session>();
     assert_send_sync::<SessionWriter>();
     assert_static::<SessionWriter>();
     assert_send_sync::<SessionEvent>();
-    assert_send_sync::<SessionOptions>();
+    // Not `Sync`: a completer or a hinter only needs to be `Send`.
+    assert_send::<SessionOptions>();
     assert_send_sync::<StatusRow>();
 };

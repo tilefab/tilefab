@@ -313,6 +313,14 @@ impl LineEditor {
         self
     }
 
+    /// No hints at all, whatever [`EditorConfig::hints`] says.
+    #[must_use]
+    pub fn without_hinter(mut self) -> Self {
+        self.hinter = None;
+        self.hint_cache.valid = false;
+        self
+    }
+
     /// Complete with `completer` on Tab (without one, Tab does nothing).
     #[must_use]
     pub fn with_completer(mut self, completer: impl Completer + 'static) -> Self {

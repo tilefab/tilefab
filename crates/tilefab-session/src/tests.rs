@@ -654,3 +654,109 @@ fn a_line_widget_as_a_status_row() {
     assert_eq!(terminal.screen_lines()[1], ">");
     session.finish_blocking(None).unwrap();
 }
+
+/// Completes the word after `lib ` with a subcommand.
+struct LibCommands;
+
+impl tilefab_input::Completer for LibCommands {
+    fn complete(&self, line: &str, cursor: usize) -> tilefab_input::Completions {
+        let typed = &line[..cursor];
+        let Some(word) = typed.strip_prefix("lib ") else {
+            return tilefab_input::Completions::default();
+        };
+        let candidates = ["check", "clean", "scan"]
+            .into_iter()
+            .filter(|name| name.starts_with(word))
+            .map(|name| tilefab_input::Candidate::new(name).append_space())
+            .collect();
+        tilefab_input::Completions {
+            start: "lib ".len(),
+            candidates,
+        }
+    }
+}
+
+#[test]
+fn the_completer_of_the_options_completes_on_tab() {
+    let (session, terminal) = open(SessionOptions::new("> ").completer(LibCommands));
+    type_text(&terminal, "lib ch");
+    terminal.push(key(KeyCode::Tab));
+    wait_until("the completion", || prompt_row(&terminal) == "> lib check");
+    // An ambiguous word: the second Tab opens the menu below the prompt.
+    terminal.push(ctrl('u'));
+    type_text(&terminal, "lib c");
+    terminal.push(key(KeyCode::Tab));
+    terminal.push(key(KeyCode::Tab));
+    // The menu, in columns on the row below the prompt.
+    wait_until("the menu", || {
+        let screen = terminal.screen_lines();
+        screen.len() > 1
+            && screen.iter().any(|line| line.starts_with("> lib c"))
+            && screen.iter().any(|line| {
+                line.contains("check") && line.contains("clean") && !line.starts_with('>')
+            })
+    });
+    session.finish_blocking(None).unwrap();
+}
+
+/// A hinter that always suggests `!`.
+struct Fixed;
+
+impl tilefab_input::Hinter for Fixed {
+    fn hint(&self, _line: &str, _history: &tilefab_input::History) -> Option<String> {
+        Some("!".into())
+    }
+}
+
+#[test]
+fn hinter_none_turns_the_hints_off() {
+    let history = || {
+        let mut history = tilefab_input::History::new(10);
+        history.add("status --all");
+        history
+    };
+    let options = |hinter: Option<Box<dyn tilefab_input::Hinter>>| {
+        SessionOptions::new("> ").history(history()).hinter(hinter)
+    };
+    // The default hinter shows the rest of the entry, dimmed.
+    let (session, terminal) = open(SessionOptions::new("> ").history(history()));
+    type_text(&terminal, "sta");
+    wait_until("the hint", || prompt_row(&terminal) == "> status --all");
+    session.finish_blocking(None).unwrap();
+    // Without a hinter: only what was typed.
+    let (session, terminal) = open(options(None));
+    type_text(&terminal, "sta");
+    wait_until("the typed text", || prompt_row(&terminal) == "> sta");
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(prompt_row(&terminal), "> sta");
+    session.finish_blocking(None).unwrap();
+    // A custom hinter.
+    let (session, terminal) = open(options(Some(Box::new(Fixed))));
+    type_text(&terminal, "x");
+    wait_until("the custom hint", || prompt_row(&terminal) == "> x!");
+    session.finish_blocking(None).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_history_write_error_is_reported_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("tilefab-session-history-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("history");
+    let (history, error) = tilefab_input::History::with_file(&path, 10);
+    assert!(error.is_none());
+    std::fs::write(&path, "").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let (session, _terminal) = open(SessionOptions::new("> ").history(history));
+    assert!(session.take_history_error().is_none());
+    session.add_history("scan");
+    wait_until("the error", || {
+        let error = session.take_history_error();
+        error.is_some()
+    });
+    assert!(session.take_history_error().is_none(), "reported once");
+    session.finish_blocking(None).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
