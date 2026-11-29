@@ -1298,3 +1298,20 @@ fn ctrl_l_asks_for_a_clear_and_keeps_the_line() {
         Some(Command::ClearScreen)
     );
 }
+
+#[test]
+fn bidi_controls_are_neither_typed_nor_pasted() {
+    let trojan = "access\u{202E}\u{2066}// check\u{2069}\u{2066}";
+    let mut e = LineEditor::new(EditorConfig::default());
+    type_text(&mut e, trojan);
+    assert_eq!(e.value(), "access// check");
+    let mut e = LineEditor::new(EditorConfig::default());
+    let _ = e.paste(trojan);
+    assert_eq!(e.value(), "access// check");
+    let _ = e.paste("\u{2028}x");
+    assert_eq!(
+        e.value(),
+        "access// check x",
+        "a separator is a line break: a space"
+    );
+}

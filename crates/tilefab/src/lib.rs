@@ -31,7 +31,7 @@ pub use crossterm;
 pub use tilefab_core::{
     Alignment, Buffer, Cell, Color, Constraint, Direction, Grapheme, Layout, Line, Margin,
     Modifier, Position, Rect, Size, Span, StatefulWidget, Style, Stylize, Text, Widget, convert,
-    grapheme_width, graphemes, str_width, wrap,
+    grapheme_width, graphemes, is_forbidden, is_unsafe_format, str_width, wrap,
 };
 #[cfg(feature = "input")]
 pub use tilefab_input::{

@@ -49,7 +49,7 @@ impl Entry {
 
     /// Check the text of a list entry and return its width in columns.
     pub(crate) fn check_text(&self) -> Result<usize, EntryProblem> {
-        if self.text.chars().any(char::is_control) {
+        if self.text.chars().any(tilefab_core::is_forbidden) {
             return Err(EntryProblem::ControlCharacter);
         }
         match str_width(&self.text) {
@@ -83,7 +83,8 @@ impl Entry {
 pub enum EntryProblem {
     /// The text is empty, or has no visible character.
     Empty,
-    /// The text contains a control character (tab, line feed, escape…).
+    /// The text contains a control character (tab, line feed, escape…) or another character
+    /// tilefab never shows (a bidi control: see `tilefab::is_forbidden`).
     ControlCharacter,
     /// A symbol must be a single grapheme 1 or 2 columns wide.
     NotASymbol,
@@ -95,7 +96,7 @@ impl fmt::Display for EntryProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Empty => "is empty or has no visible character",
-            Self::ControlCharacter => "contains a control character",
+            Self::ControlCharacter => "contains a control character or a bidi control",
             Self::NotASymbol => "is not a single grapheme 1 or 2 columns wide",
             Self::NotOneColumn => "is not a single grapheme exactly 1 column wide",
         })

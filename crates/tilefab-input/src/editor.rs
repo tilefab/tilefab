@@ -611,7 +611,9 @@ impl LineEditor {
         let newest = self.history.len();
         match command {
             Command::InsertChar(c) => {
-                if c.is_control() || search.query.len() + c.len_utf8() > self.config.max_len {
+                if tilefab_core::is_forbidden(c)
+                    || search.query.len() + c.len_utf8() > self.config.max_len
+                {
                     self.mode = Mode::Search(search);
                     return EditorEvent::Ignored;
                 }
@@ -713,7 +715,7 @@ impl LineEditor {
         let len = text.len();
         match command {
             Command::InsertChar(c) => {
-                if c.is_control() {
+                if tilefab_core::is_forbidden(c) {
                     return EditorEvent::Ignored;
                 }
                 let step = if c.is_whitespace() {

@@ -10,14 +10,24 @@ use unicode_segmentation::UnicodeSegmentation;
 pub(crate) const ELLIPSIS: &str = "…";
 
 /// Copy `text` into `out` (cleared first, its memory kept) with every control character
-/// replaced by one space, and return the width of the result.
+/// replaced by one space and every other forbidden character (bidi controls, see
+/// [`tilefab_core::is_forbidden`]) removed, and return the width of the result.
 ///
 /// The rule of the widget: a log line is shown as it came, each control character keeping
 /// its column. The line editor (`tilefab-input`) removes them from a typed line instead,
 /// except the line breaks and tabs, which become spaces.
 pub(crate) fn sanitize_into(text: &str, out: &mut String) -> usize {
     out.clear();
-    out.extend(text.chars().map(|c| if c.is_control() { ' ' } else { c }));
+    out.extend(text.chars().filter_map(|c| {
+        if c.is_control() {
+            Some(' ')
+        } else if tilefab_core::is_unsafe_format(c) {
+            // Zero columns wide: removing it keeps every column in place.
+            None
+        } else {
+            Some(c)
+        }
+    }));
     tilefab_core::str_width(out)
 }
 

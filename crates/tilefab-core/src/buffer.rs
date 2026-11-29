@@ -26,16 +26,18 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::convert::saturating_u16;
+use super::filter::is_forbidden;
 use super::layout::Rect;
 use super::style::{Color, Modifier, Style};
 
 /// Number of screen columns occupied by a grapheme: 0, 1, or 2.
 ///
-/// Control characters count as 0 (the buffer ignores them), as do zero-width
-/// graphemes. A cell holds at most two columns: a grapheme reported wider is shown as a
+/// Control characters and the other characters tilefab never shows
+/// ([`is_forbidden`]: bidi controls…) count as 0 (the buffer ignores
+/// them), as do zero-width graphemes. A cell holds at most two columns: a grapheme reported wider is shown as a
 /// space (see [`Cell`]), so it counts as 1.
 pub fn grapheme_width(grapheme: &str) -> usize {
-    if grapheme.chars().any(char::is_control) {
+    if grapheme.chars().any(is_forbidden) {
         return 0;
     }
     match grapheme.width() {
@@ -192,7 +194,7 @@ impl Symbol {
             return (byte == b' ' || byte.is_ascii_graphic())
                 .then(|| Self::with_width(grapheme, 1));
         }
-        if grapheme.chars().any(char::is_control) {
+        if grapheme.chars().any(is_forbidden) {
             return None;
         }
         match grapheme.width() {
@@ -251,12 +253,14 @@ impl std::fmt::Debug for Symbol {
 /// A symbol is one printable grapheme one or two columns wide, or empty for a continuation.
 /// [`Cell::new`] and [`Cell::set_symbol`] keep only the first grapheme of the string they
 /// are given, and replace it with a space if it contains a control character (such as
-/// `ESC`, `BEL` or a line feed), is zero-width (a lone combining mark) or is wider than two
+/// `ESC`, `BEL` or a line feed) or another forbidden character (a bidi control: see
+/// [`is_forbidden`]), is zero-width (a lone combining mark) or is wider than two
 /// columns: no escape sequence can reach the terminal through a cell, and a cell always
 /// prints as many columns as [`Cell::width`] says. A continuation is only created by
 /// [`Buffer::write_grapheme`] (and `Buffer::set_string`), right after a wide character.
 /// `Buffer::set_string` and its variants also cut text into graphemes and skip control
-/// characters.
+/// characters and the other forbidden characters (zero columns wide: skipping them keeps
+/// every column in place).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
     /// The displayed grapheme. Empty for a continuation cell.
@@ -779,6 +783,38 @@ mod tests {
             backward.reverse();
             proptest::prop_assert_eq!(forward, backward);
         }
+    }
+
+    /// The "Trojan Source" sample of CVE-2021-42574.
+    const TROJAN: &str = "access\u{202E}\u{2066}// check\u{2069}\u{2066}";
+
+    #[test]
+    fn no_forbidden_character_reaches_a_cell() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 30, 2));
+        buf.set_string(0, 0, TROJAN, Style::new());
+        crate::text::Line::from(TROJAN).render_to(Rect::new(0, 1, 30, 1), &mut buf);
+        for cell in buf.content() {
+            assert!(
+                !cell.symbol().chars().any(crate::is_forbidden),
+                "{:?}",
+                cell.symbol()
+            );
+        }
+        assert_eq!(buf.lines()[0].trim_end(), "access// check");
+        assert_eq!(buf.lines()[1].trim_end(), "access// check");
+        assert_eq!(str_width(TROJAN), str_width("access// check"));
+        assert_eq!(Cell::new("\u{202e}").symbol(), " ");
+    }
+
+    #[test]
+    fn a_removed_bidi_mark_keeps_the_columns() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 5, 1));
+        let (x, _) = buf.set_string(0, 0, "a\u{200F}b", Style::new());
+        assert_eq!(buf.get(1, 0).symbol(), "b");
+        assert_eq!(x, 2);
+        assert_eq!(str_width("a\u{200F}b"), 2);
+        let widths: Vec<usize> = graphemes("a\u{200F}b").map(|g| g.width).collect();
+        assert_eq!(widths, [1, 0, 1]);
     }
 
     #[test]

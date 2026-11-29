@@ -134,11 +134,11 @@ On the line widget and the line editor, every mutant is caught by the tests (che
 
 Fuzzing with libFuzzer (`fuzz/`, a crate outside the workspace; once: `rustup toolchain install nightly --profile minimal && cargo install --locked cargo-fuzz`). Five targets, each checking invariants rather than only the absence of a panic:
 
-- `buffer_set_string`: successive `Buffer::set_stringn` writes with tricky text (wide characters, combining marks, emoji sequences, control characters), at positions inside and outside the buffer; the buffer invariants hold after each write (one printable grapheme of width 1 or 2 per cell, a wide character always followed by its continuation);
+- `buffer_set_string`: successive `Buffer::set_stringn` writes with tricky text (wide characters, combining marks, emoji sequences, control characters, bidi controls), at positions inside and outside the buffer; the buffer invariants hold after each write (one printable grapheme of width 1 or 2 per cell, no `is_forbidden` character, a wide character always followed by its continuation);
 - `from_ansi`: `Text::from_ansi` and `Line::from_ansi` with text mixing SGR and other escape sequences (whole or cut), C1 and bidi controls; no span holds a control character, an ESC or a bidi control, and the drawn text keeps the buffer invariants;
 - `line_widget`: `LineWidget` with an arbitrary composition (grammar tokens and raw text), lists, setter calls and widths; `build`, the setters and the drawing never panic, the buffer invariants hold, and nothing is written outside the first row of the area;
 - `layout_split`: `Layout::split` with arbitrary constraints, margins and spacing; one rectangle per constraint, within the area, none overlapping.
-- `line_editor`: `LineEditor` with arbitrary commands, pastes, `set_value` calls and renders at any width; the line never exceeds `max_len` nor holds a control character, the cursor stays in the line, and the rendered buffer keeps its invariants.
+- `line_editor`: `LineEditor` with arbitrary commands, pastes, `set_value` calls and renders at any width; the line never exceeds `max_len` nor holds an `is_forbidden` character (control, bidi control), the cursor stays in the line, and the rendered buffer keeps its invariants.
 
 ```sh
 cd fuzz

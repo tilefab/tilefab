@@ -49,20 +49,11 @@ enum Part {
     Raw(String),
 }
 
-/// Characters `from_ansi` must never keep.
-fn forbidden(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}'
-        )
-}
-
 fn check<'a>(lines: impl IntoIterator<Item = &'a Line<'a>>) {
     for line in lines {
         for span in &line.spans {
             assert!(
-                !span.content.chars().any(forbidden),
+                !span.content.chars().any(tilefab_core::is_forbidden),
                 "forbidden character kept in {:?}",
                 span.content
             );
@@ -81,7 +72,11 @@ fuzz_target!(|parts: Vec<Part>| {
         }
     }
     let text = Text::from_ansi(&input);
-    assert_eq!(text.lines.len(), input.matches('\n').count() + 1);
+    let breaks = input
+        .chars()
+        .filter(|&c| matches!(c, '\n' | '\u{2028}' | '\u{2029}'))
+        .count();
+    assert_eq!(text.lines.len(), breaks + 1);
     check(&text.lines);
     let line = Line::from_ansi(&input);
     check([&line]);
