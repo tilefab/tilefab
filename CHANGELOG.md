@@ -11,6 +11,9 @@ break the API).
 
 - `graphemes(text)` and `Grapheme` (`tilefab-core`): the grapheme clusters of a text with
   their byte offsets and widths, segmented exactly as `Buffer::set_string` and `wrap` do.
+- `EditorConfig::auto_history` and `LineEditor::add_history` (`tilefab-input`): turn off the
+  recording of every submitted line, and record the chosen ones, hints and history file
+  included.
 
 ## [0.1.0] - 2026-11-28
 

@@ -25,6 +25,10 @@ const DEFAULT_MAX_LEN: usize = 4096;
 /// public fields of a mutable value).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent on/off settings, each with its own setter: not a state machine"
+)]
 pub struct EditorConfig {
     /// Maximum length of the line, in bytes (default 4096): a huge paste cannot exhaust
     /// memory.
@@ -34,7 +38,12 @@ pub struct EditorConfig {
     pub scroll_margin: u16,
     /// Maximum number of history entries of the default history (default 1000).
     pub history_capacity: usize,
-    /// A line that starts with a space is not recorded in the history (default true).
+    /// Record each submitted line in the history (default true). When false, the
+    /// application records the lines it wants with [`LineEditor::add_history`], for instance
+    /// only once a command was parsed.
+    pub auto_history: bool,
+    /// A line that starts with a space is not recorded in the history (default true). Only
+    /// applies to automatic recording ([`auto_history`](Self::auto_history)).
     pub history_ignore_space: bool,
     /// Show hints (autosuggestions) after the line (default true).
     pub hints: bool,
@@ -67,6 +76,13 @@ impl EditorConfig {
     #[must_use]
     pub const fn history_capacity(mut self, history_capacity: usize) -> Self {
         self.history_capacity = history_capacity;
+        self
+    }
+
+    /// Set [`auto_history`](Self::auto_history).
+    #[must_use]
+    pub const fn auto_history(mut self, auto_history: bool) -> Self {
+        self.auto_history = auto_history;
         self
     }
 
@@ -112,6 +128,7 @@ impl Default for EditorConfig {
             max_len: DEFAULT_MAX_LEN,
             scroll_margin: 4,
             history_capacity: history::DEFAULT_CAPACITY,
+            auto_history: true,
             history_ignore_space: true,
             hints: true,
             tab_accepts_hint: false,
@@ -290,11 +307,26 @@ impl LineEditor {
         &self.history
     }
 
-    /// The history, to add entries or replace it (for instance with one loaded from a
-    /// file, see [`History::with_file`]).
+    /// The history, to change or replace it (for instance with one loaded from a file, see
+    /// [`History::with_file`]). Calling it invalidates the hints computed so far; draw the
+    /// editor again after the change so that the hint shown follows it. To record one line,
+    /// prefer [`add_history`](Self::add_history).
     pub fn history_mut(&mut self) -> &mut History {
         self.hint_cache.valid = false;
         &mut self.history
+    }
+
+    /// Record `line` in the history, filtered as [`History::add`] does (and appended to the
+    /// history file, if any), keeping the hints consistent with it. Returns whether it was
+    /// recorded. Used with [`EditorConfig::auto_history`] set to false; the
+    /// [`history_ignore_space`](EditorConfig::history_ignore_space) rule does not apply here:
+    /// the application decides.
+    pub fn add_history(&mut self, line: &str) -> bool {
+        let added = self.history.add(line);
+        if added {
+            self.hint_cache.valid = false;
+        }
+        added
     }
 
     /// The last error writing the history file, once (see [`History::take_error`]).
@@ -1011,9 +1043,9 @@ impl LineEditor {
     /// Enter: hand the line over and start a new, empty one.
     fn submit(&mut self) -> EditorEvent {
         let line = self.buffer.value().to_string();
-        if !(self.config.history_ignore_space && line.starts_with(' ')) {
-            self.history.add(&line);
-            self.hint_cache.valid = false;
+        if self.config.auto_history && !(self.config.history_ignore_space && line.starts_with(' '))
+        {
+            self.add_history(&line);
         }
         self.buffer.clear();
         self.undo.clear();
