@@ -764,7 +764,9 @@ spawns no task, so it works with any executor.
   output already written.
 - `session.finish(message).await` prints everything still queued and the message, restores
   the terminal and returns the first error the session met. Writes after it go to stderr
-  (`AfterClose::Stderr`, the default) or fail (`AfterClose::Discard`).
+  (`AfterClose::Stderr`, the default) or fail (`AfterClose::Discard`). If the session failed
+  (the terminal went away), the output it could not draw goes there too, so the logs that
+  explain the failure are not lost.
 
 ```rust
 # #[cfg(feature = "tokio")]

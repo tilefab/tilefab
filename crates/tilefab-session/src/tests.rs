@@ -461,3 +461,44 @@ fn capture_yields_filtered_lines() {
         .collect();
     assert_eq!(texts, ["one", "two", "three"]);
 }
+
+#[test]
+fn undrawn_output_survives_a_failure() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let stderr = capture_stderr(&session, false);
+    let mut out = session.writer();
+    terminal.fail_writes();
+    for i in 0..100 {
+        writeln!(out, "undrawn {i}").unwrap();
+    }
+    let error = session.finish_blocking(Some("message")).unwrap_err();
+    assert_eq!(error.to_string(), "injected write error");
+    writeln!(out, "late").unwrap();
+    let text = text_of(&stderr);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut expected: Vec<String> = (0..100).map(|i| format!("undrawn {i}")).collect();
+    expected.push("message".into());
+    expected.push("late".into());
+    // Rows of the failed frame may be shown twice, never lost: compare without repeats.
+    let mut unique: Vec<&str> = Vec::new();
+    for line in &lines {
+        if !unique.contains(line) {
+            unique.push(line);
+        }
+    }
+    assert_eq!(unique, expected);
+}
+
+#[test]
+fn undrawn_output_is_discarded_on_request() {
+    let (session, terminal) = open(SessionOptions::new("> ").after_close(AfterClose::Discard));
+    let stderr = capture_stderr(&session, false);
+    let mut out = session.writer();
+    terminal.fail_writes();
+    for i in 0..100 {
+        writeln!(out, "undrawn {i}").unwrap();
+    }
+    let error = session.finish_blocking(None).unwrap_err();
+    assert_eq!(error.to_string(), "injected write error");
+    assert_eq!(text_of(&stderr), "");
+}
