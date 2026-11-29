@@ -45,6 +45,10 @@
 //! [`MAX_PENDING_LINES`] lines wait from one `draw` to the next this way: beyond that, the
 //! oldest are dropped (with one warning until the lines can be shown again), so that the
 //! memory used stays bounded. The same limit applies on a screen with no rows or columns.
+//! The rows dropped are counted by [`Terminal::take_dropped_rows`]. An application that must
+//! lose nothing queues its rows itself and hands them over with [`Terminal::insert_rows`],
+//! which never takes more than [`Terminal::pending_room`]: the rows it keeps wait in its own
+//! queue, bounded as it chooses (for instance by making its producers wait).
 //! [`Terminal::clear`], which an application calls before quitting, first writes the lines
 //! still pending above a viewport of one row, so that they are not lost.
 //!
@@ -58,6 +62,7 @@
 //! (the render closure is not called, and nothing is erased) and keeps the pending lines;
 //! the first `draw` with rows again repositions the viewport and applies them.
 
+use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::panic::{self, AssertUnwindSafe};
 
@@ -193,6 +198,8 @@ pub struct Terminal<W: Write> {
     /// warn once until the pending lines are applied (a warning per `draw` could feed
     /// itself, in an application that shows its logs with `insert_before`).
     pending_overflowed: bool,
+    /// Rows dropped by the limits since the last `take_dropped_rows`.
+    dropped_rows: usize,
     /// True after a frame interrupted by a write error or a panic: what the terminal shows
     /// no longer matches `previous`, so the next `draw` starts over as after a resize (clear,
     /// then redraw everything).
@@ -247,6 +254,7 @@ impl<W: Write> Terminal<W> {
                     pending: Vec::new(),
                     pending_width: 0,
                     pending_overflowed: false,
+                    dropped_rows: 0,
                     damaged: false,
                     next: Buffer::empty(Rect::default()),
                     model: Buffer::empty(Rect::default()),
@@ -291,6 +299,7 @@ impl<W: Write> Terminal<W> {
                     pending: Vec::new(),
                     pending_width: 0,
                     pending_overflowed: false,
+                    dropped_rows: 0,
                     damaged: false,
                     next: Buffer::empty(Rect::default()),
                     model: Buffer::empty(Rect::default()),
@@ -352,20 +361,24 @@ impl<W: Write> Terminal<W> {
     /// width known at the last `draw` (see [`wrap_lines`]), so that a long line is never cut.
     /// Writes nothing: applied on the next `draw`, in the same frame as the height change.
     ///
-    /// At most [`MAX_PENDING_LINES`] rows are kept from one call: when the lines wrap into more,
-    /// the newest rows are kept, with a warning. No effect in fullscreen mode; while the screen
-    /// has no columns (a pty without a size), the lines are dropped. For full control over the
-    /// rows (reusing their allocations, keeping lines while the width is 0), use
-    /// [`wrap_lines_into`](tilefab_core::wrap::wrap_lines_into) and
-    /// [`Terminal::insert_before`].
+    /// At most [`MAX_PENDING_LINES`] rows are pending at once: when there are more, the oldest
+    /// are dropped, with a warning, and counted by [`take_dropped_rows`](Self::take_dropped_rows).
+    /// No effect in fullscreen mode; while the screen has no columns (a pty without a size), the
+    /// lines are dropped (each counted as one row). To lose nothing, queue the rows yourself
+    /// and hand them over with [`insert_rows`](Self::insert_rows).
     pub fn insert_lines<'a, L: Into<Line<'a>>>(&mut self, lines: impl IntoIterator<Item = L>) {
         let width = self.screen.width;
-        if !matches!(self.viewport, Viewport::Inline(_)) || width == 0 {
+        if !matches!(self.viewport, Viewport::Inline(_)) {
+            return;
+        }
+        if width == 0 {
+            self.dropped_rows = self.dropped_rows.saturating_add(lines.into_iter().count());
             return;
         }
         let rows = wrap_lines(lines.into_iter().map(Into::into), width);
         let newest = &rows[rows.len().saturating_sub(MAX_PENDING_LINES)..];
         if newest.len() < rows.len() {
+            self.dropped_rows = self.dropped_rows.saturating_add(rows.len() - newest.len());
             tracing::warn!(
                 "insert_lines: {} wrapped row(s) dropped, at most {MAX_PENDING_LINES} are kept",
                 rows.len() - newest.len()
@@ -385,8 +398,10 @@ impl<W: Write> Terminal<W> {
     ///
     /// `height` is capped at [`MAX_PENDING_LINES`], the most lines kept pending: the buffer
     /// then has that many rows, and the rows `render` would draw below them are lost (with a
-    /// warning). To keep the newest of a longer text, pass only its last `MAX_PENDING_LINES`
-    /// rows.
+    /// warning, and counted by [`take_dropped_rows`](Self::take_dropped_rows)). Rendering them
+    /// only to drop the oldest would need a buffer of `height` rows. To keep the newest of a
+    /// longer text, pass only its last `MAX_PENDING_LINES` rows; to lose nothing, use
+    /// [`insert_rows`](Self::insert_rows).
     pub fn insert_before(&mut self, height: u16, render: impl FnOnce(&mut Buffer)) {
         let width = usize::from(self.screen.width);
         if !matches!(self.viewport, Viewport::Inline(_)) || height == 0 || width == 0 {
@@ -395,6 +410,9 @@ impl<W: Write> Terminal<W> {
         // Rendering more rows would allocate (and keep, as the capacity of `insert`) a buffer
         // of `height` rows only to drop all but `MAX_PENDING_LINES` of them.
         let max = saturating_u16(MAX_PENDING_LINES);
+        if height > max {
+            self.dropped_rows = self.dropped_rows.saturating_add(usize::from(height - max));
+        }
         if height > max && !self.pending_overflowed {
             self.pending_overflowed = true;
             tracing::warn!(
@@ -436,6 +454,99 @@ impl<W: Write> Terminal<W> {
         self.limit_pending();
     }
 
+    /// Rows currently waiting to be written above the viewport by the next `draw`.
+    #[must_use]
+    pub fn pending_rows(&self) -> usize {
+        self.pending.len() / self.pending_width.max(1)
+    }
+
+    /// Rows that can still be queued without dropping any: [`MAX_PENDING_LINES`] minus
+    /// [`pending_rows`](Self::pending_rows). Zero in fullscreen mode and while the screen has
+    /// no columns.
+    ///
+    /// A `draw` that has room on screen for the inserted rows (the viewport does not fill the
+    /// screen, and the screen has rows and columns) writes all of them, so the room is back
+    /// to `MAX_PENDING_LINES` after it; only a `draw` that fails with a write error keeps the
+    /// rows it may not have written.
+    #[must_use]
+    pub fn pending_room(&self) -> usize {
+        if !matches!(self.viewport, Viewport::Inline(_)) || self.screen.width == 0 {
+            return 0;
+        }
+        MAX_PENDING_LINES.saturating_sub(self.pending_rows())
+    }
+
+    /// Move rows from the front of `rows` into the pending insertion, at most
+    /// [`pending_room`](Self::pending_room) of them, and return how many were moved. Never
+    /// drops a row: those that do not fit stay in `rows`, for a later call (after a `draw`).
+    ///
+    /// The rows should already be wrapped at `self.area().width` (see
+    /// [`wrap_lines_into`](tilefab_core::wrap::wrap_lines_into)): a row wider than the current
+    /// width, for instance queued before the screen got narrower, is wrapped again here, into
+    /// several rows, instead of being cut. Writes nothing: applied on the next `draw`.
+    ///
+    /// ```no_run
+    /// use std::collections::VecDeque;
+    /// use std::io;
+    ///
+    /// use tilefab_core::text::Line;
+    /// use tilefab_core::wrap::wrap_lines_into;
+    /// use tilefab_term::DefaultTerminal;
+    ///
+    /// /// Queue `lines`, then print as many queued rows as the screen takes; the others stay
+    /// /// in `queue` for the next frame.
+    /// fn print(
+    ///     terminal: &mut DefaultTerminal,
+    ///     queue: &mut VecDeque<Line<'static>>,
+    ///     lines: Vec<Line<'static>>,
+    /// ) -> io::Result<()> {
+    ///     let mut rows = Vec::new();
+    ///     wrap_lines_into(lines, terminal.area().width, &mut rows);
+    ///     queue.extend(rows);
+    ///     while !queue.is_empty() {
+    ///         terminal.insert_rows(queue);
+    ///         let before = terminal.pending_room();
+    ///         terminal.draw(|_| {})?;
+    ///         if terminal.pending_room() <= before {
+    ///             // No room on screen (the viewport fills it): try again at the next frame.
+    ///             break;
+    ///         }
+    ///     }
+    ///     assert_eq!(terminal.take_dropped_rows(), 0);
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn insert_rows(&mut self, rows: &mut VecDeque<Line<'static>>) -> usize {
+        let room = self.pending_room();
+        let width = self.screen.width;
+        let mut batch = Vec::new();
+        while batch.len() < room {
+            let Some(row) = rows.pop_front() else {
+                break;
+            };
+            if row.width() > usize::from(width) {
+                // Wrapped again in place: its rows go back to the front, in order.
+                for piece in wrap_lines([row], width).into_iter().rev() {
+                    rows.push_front(piece);
+                }
+                continue;
+            }
+            batch.push(row);
+        }
+        if !batch.is_empty() {
+            self.insert_before(saturating_u16(batch.len()), |buf| render_rows(&batch, buf));
+        }
+        batch.len()
+    }
+
+    /// Rows dropped since the last call by the limits of [`insert_lines`](Self::insert_lines),
+    /// [`insert_before`](Self::insert_before) and the pending rows (see
+    /// [`MAX_PENDING_LINES`]). Always 0 for an application that only inserts with
+    /// [`insert_rows`](Self::insert_rows).
+    pub fn take_dropped_rows(&mut self) -> usize {
+        std::mem::take(&mut self.dropped_rows)
+    }
+
     /// Called by `insert_before`, and by a `draw` that keeps the pending lines (no room to
     /// show them): keep only the newest `MAX_PENDING_LINES`, so that the memory used stays
     /// bounded.
@@ -446,6 +557,7 @@ impl<W: Write> Terminal<W> {
         }
         let dropped = lines - MAX_PENDING_LINES;
         self.pending.drain(..dropped * self.pending_width);
+        self.dropped_rows = self.dropped_rows.saturating_add(dropped);
         if !self.pending_overflowed {
             self.pending_overflowed = true;
             tracing::warn!(
@@ -1537,6 +1649,119 @@ mod tests {
         term.draw(|_| {}).unwrap();
         assert!(term.pending.is_empty(), "pending lines not applied");
         assert!(!term.pending_overflowed);
+    }
+
+    /// An inline terminal of `width` × `rows` with a viewport of `height` rows, drawn once.
+    fn sized_inline(width: u16, rows: u16, height: u16) -> Terminal<Vec<u8>> {
+        let backend = Backend::with_fixed(Vec::new(), Size::new(width, rows), Position::new(0, 0));
+        let options = TerminalOptions::default().viewport(Viewport::Inline(height));
+        let mut term = Terminal::with_options(backend, options).unwrap();
+        term.draw(|_| {}).unwrap();
+        take(&mut term);
+        term
+    }
+
+    fn numbered_rows(range: std::ops::Range<usize>) -> VecDeque<Line<'static>> {
+        range.map(|n| Line::from(format!("<{n}>"))).collect()
+    }
+
+    /// Where each `<n>` of `range` first appears in `out`, asserting that it does.
+    fn positions(out: &str, range: std::ops::Range<usize>) -> Vec<usize> {
+        range
+            .map(|n| {
+                out.find(&format!("<{n}>"))
+                    .unwrap_or_else(|| panic!("row {n} lost"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn insert_rows_loses_no_row_of_a_long_report() {
+        let mut term = sized_inline(80, 24, 1);
+        let mut queue = numbered_rows(0..5000);
+        let mut out = String::new();
+        while !queue.is_empty() {
+            assert!(term.insert_rows(&mut queue) > 0, "no progress");
+            term.draw(|_| {}).unwrap();
+            assert_eq!(term.pending_room(), MAX_PENDING_LINES, "rows left pending");
+            out.push_str(&take(&mut term));
+        }
+        let found = positions(&out, 0..5000);
+        assert!(found.is_sorted(), "rows out of order");
+        assert_eq!(term.take_dropped_rows(), 0);
+    }
+
+    #[test]
+    fn insert_rows_waits_while_the_viewport_fills_the_screen() {
+        let mut term = sized_inline(10, 5, 5);
+        let mut queue = numbered_rows(0..1500);
+        assert_eq!(term.insert_rows(&mut queue), MAX_PENDING_LINES);
+        assert_eq!(term.pending_room(), 0);
+        term.draw(|_| {}).unwrap();
+        assert_eq!(term.pending_room(), 0, "no room on screen: the rows wait");
+        assert_eq!(term.insert_rows(&mut queue), 0);
+        assert_eq!(queue.len(), 500);
+        assert_eq!(term.take_dropped_rows(), 0);
+        // A smaller viewport lets them through, in order.
+        term.set_height(1);
+        let mut out = String::new();
+        while !queue.is_empty() || term.pending_rows() > 0 {
+            term.draw(|_| {}).unwrap();
+            out.push_str(&take(&mut term));
+            term.insert_rows(&mut queue);
+        }
+        assert!(positions(&out, 0..1500).is_sorted(), "rows out of order");
+        assert_eq!(term.take_dropped_rows(), 0);
+    }
+
+    #[test]
+    fn a_row_wider_than_the_screen_is_wrapped_again_not_cut() {
+        let mut term = sized_inline(80, 24, 1);
+        let text = "x".repeat(60);
+        let mut queue = VecDeque::from([Line::from(text.clone())]);
+        term.backend_mut().set_fixed_size(Size::new(40, 24));
+        term.draw(|_| {}).unwrap();
+        assert_eq!(term.insert_rows(&mut queue), 2);
+        assert_eq!(term.pending_rows(), 2);
+        let row = |r: usize| -> String {
+            term.pending[r * 40..(r + 1) * 40]
+                .iter()
+                .map(Cell::symbol)
+                .collect()
+        };
+        assert_eq!(format!("{}{}", row(0), row(1)).trim_end(), text);
+    }
+
+    #[test]
+    fn insert_lines_drops_the_oldest_rows_and_counts_them() {
+        let mut term = inline_terminal(3, 1);
+        term.insert_lines((0..MAX_PENDING_LINES + 5).map(|n| format!("#{n}")));
+        assert_eq!(term.take_dropped_rows(), 5);
+        assert_eq!(term.take_dropped_rows(), 0, "taken once");
+        assert_eq!(term.pending[0].symbol(), "#");
+        assert_eq!(term.pending[1].symbol(), "5", "the oldest rows are dropped");
+        // The pending limit counts too.
+        insert_numbered(&mut term, 0, 3);
+        assert_eq!(term.take_dropped_rows(), 3);
+        // And the rows `insert_before` cannot render.
+        term.insert_before(saturating_u16(MAX_PENDING_LINES + 2), |_| {});
+        assert_eq!(term.take_dropped_rows(), MAX_PENDING_LINES + 2);
+    }
+
+    #[test]
+    fn there_is_no_room_in_fullscreen_or_without_columns() {
+        let mut term = terminal(10, 5);
+        assert_eq!(term.pending_room(), 0);
+        let mut queue = numbered_rows(0..3);
+        assert_eq!(term.insert_rows(&mut queue), 0);
+        assert_eq!(queue.len(), 3, "rows kept");
+        let mut term = sized_inline(10, 5, 1);
+        term.backend_mut().set_fixed_size(Size::new(0, 5));
+        term.draw(|_| {}).unwrap();
+        assert_eq!(term.pending_room(), 0);
+        assert_eq!(term.insert_rows(&mut queue), 0);
+        term.insert_lines(["a", "b"]);
+        assert_eq!(term.take_dropped_rows(), 2);
     }
 
     #[test]
