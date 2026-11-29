@@ -535,3 +535,32 @@ fn ctrl_c_echoes_the_abandoned_line() {
         assert_eq!(lines.iter().filter(|line| line.ends_with("^C")).count(), 1);
     });
 }
+
+#[test]
+fn the_size_is_known_from_the_start_and_before_resized() {
+    runtime().block_on(async {
+        let (mut session, terminal) = open(SessionOptions::new("> "));
+        assert_eq!(session.size(), Size::new(80, 24));
+        let writer = session.writer();
+        assert_eq!(writer.terminal_size(), Size::new(80, 24));
+        terminal.push(Event::Resize(100, 30));
+        let event = session.next_event().await.unwrap();
+        assert_eq!(
+            event,
+            SessionEvent::Resized {
+                cols: 100,
+                rows: 30
+            }
+        );
+        assert_eq!(session.size(), Size::new(100, 30));
+        assert_eq!(writer.terminal_size(), Size::new(100, 30));
+        session.finish(None).await.unwrap();
+        assert_eq!(writer.terminal_size(), Size::new(0, 0));
+    });
+    let (writer, _lines) = SessionWriter::capture_with_size(Size::new(132, 40));
+    assert_eq!(writer.terminal_size(), Size::new(132, 40));
+    assert_eq!(
+        SessionWriter::capture().0.terminal_size(),
+        Size::new(80, 24)
+    );
+}

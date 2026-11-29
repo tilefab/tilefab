@@ -763,6 +763,9 @@ spawns no task, so it works with any executor.
   an event.
 - `session.add_history(line)`, `clear_screen()` and `set_prompt(…)` are queued after the
   output already written.
+- `session.size()` is the terminal size, known from the start and updated before `Resized`
+  is sent; `writer.terminal_size()` gives it to code that only holds a writer (to lay a table
+  out at the terminal width, for instance).
 - `session.finish(message).await` prints everything still queued and the message, restores
   the terminal and returns the first error the session met. Writes after it go to stderr
   (`AfterClose::Stderr`, the default) or fail (`AfterClose::Discard`). If the session failed

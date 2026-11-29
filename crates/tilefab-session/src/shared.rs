@@ -7,11 +7,12 @@
 
 use std::collections::VecDeque;
 use std::io::{self, IsTerminal, Write};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::ThreadId;
 
 use crossterm::event::KeyEvent;
+use tilefab_core::layout::Size;
 use tilefab_core::text::Line;
 
 use crate::options::AfterClose;
@@ -96,6 +97,9 @@ pub(crate) struct Shared {
     pub owner: OnceLock<ThreadId>,
     /// Asks the keyboard thread to stop.
     pub stop_input: AtomicBool,
+    /// The terminal size known to the session (0 × 0 once it is closed).
+    cols: AtomicU16,
+    rows: AtomicU16,
     pub late_sink: Mutex<LateSink>,
     /// A writer of `SessionWriter::capture`: lines go here instead of a terminal.
     #[cfg(any(test, feature = "testing"))]
@@ -121,12 +125,27 @@ impl Shared {
             after_close,
             owner: OnceLock::new(),
             stop_input: AtomicBool::new(false),
+            cols: AtomicU16::new(0),
+            rows: AtomicU16::new(0),
             late_sink: Mutex::new(LateSink::Stderr),
             #[cfg(any(test, feature = "testing"))]
             capture: None,
             #[cfg(feature = "signals")]
             signals_exit: AtomicBool::new(false),
         }
+    }
+
+    /// The terminal size known to the session.
+    pub fn size(&self) -> Size {
+        Size::new(
+            self.cols.load(Ordering::SeqCst),
+            self.rows.load(Ordering::SeqCst),
+        )
+    }
+
+    pub fn set_size(&self, size: Size) {
+        self.cols.store(size.width, Ordering::SeqCst);
+        self.rows.store(size.height, Ordering::SeqCst);
     }
 
     /// The state, even if a thread panicked while holding it: the queue stays usable, and

@@ -170,8 +170,9 @@ impl<S: Screen> Owner<S> {
             }
         }
         if let Some((cols, rows)) = resized {
-            // Drawn at the new size first, then reported.
+            // Drawn at the new size first, then known to `Session::size`, then reported.
             self.flush_output(false);
+            self.shared.set_size(Size::new(cols, rows));
             self.send(SessionEvent::Resized { cols, rows });
         }
     }
@@ -408,6 +409,7 @@ impl<S: Screen> Owner<S> {
         // 5. Clear the viewport, restore the terminal, then let the writers through.
         let screen = self.screen;
         let finished = catch(|| screen.finish());
+        self.shared.set_size(Size::new(0, 0));
         // A `finish` called after the failure: its message goes with the undrawn output.
         let late_message = {
             let mut state = self.shared.lock();

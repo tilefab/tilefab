@@ -7,6 +7,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyEventKind};
+use tilefab_core::layout::Size;
 use tilefab_core::text::Line;
 use tilefab_input::LineEditor;
 use tilefab_term::{DefaultTerminal, Terminal, TerminalOptions, Viewport, init_with_options};
@@ -142,7 +143,10 @@ impl Session {
         screen: S,
         keyboard: bool,
     ) -> io::Result<(Session, mpsc::UnboundedSender<io::Result<SessionEvent>>)> {
+        let mut screen = screen;
         let shared = Arc::new(Shared::new(options.output_budget, options.after_close));
+        // The size at the start; the owner thread updates it on each resize.
+        shared.set_size(screen.terminal().backend().size()?);
         let (events_tx, events) = mpsc::unbounded_channel();
         // Created before the threads: the result of the shutdown cannot be missed.
         let (done_tx, done) = oneshot::channel();
@@ -188,6 +192,13 @@ impl Session {
             },
             events_tx,
         ))
+    }
+
+    /// The terminal size known to the session: read at `open`, updated by the owner thread
+    /// before it sends [`SessionEvent::Resized`], `0 × 0` once the session is closed.
+    #[must_use]
+    pub fn size(&self) -> Size {
+        self.shared.size()
     }
 
     /// A new writer printing above the prompt.
