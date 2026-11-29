@@ -160,6 +160,28 @@ fn report(terminal: &mut DefaultTerminal, errors: &[String]) {
 }
 ```
 
+**Text with ANSI colors.** Escape sequences never reach the terminal through a `Line`: a
+control character is drawn as nothing. Output already styled with SGR sequences (`ESC[1;32m`,
+the colors of a logger or of another tool) is converted with `Text::from_ansi`, or
+`Line::from_ansi` for a single line: the colors and attributes become styles, and everything
+else (cursor moves, screen clears, OSC strings such as clipboard writes, bidi controls) is
+removed, so text from an untrusted source is safe to print.
+
+```rust
+use tilefab::{Color, DefaultTerminal, Text};
+
+fn print_tool_output(terminal: &mut DefaultTerminal, output: &str) {
+    terminal.insert_lines(Text::from_ansi(output).lines);
+}
+
+fn main() {
+    let text = Text::from_ansi("\x1b[31merror\x1b[0m: \x1b]52;c;aGk=\x07disk full\x1b[2J");
+    assert_eq!(text.lines[0].spans[0].style.fg, Some(Color::Red));
+    let shown: String = text.lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+    assert_eq!(shown, "error: disk full");
+}
+```
+
 The lines are written by the next `draw`. At most `MAX_PENDING_LINES` (1,000) rows are kept
 from one call: beyond that, the oldest are dropped, with a warning. When the viewport fills
 the whole screen, there is no room above it: the lines wait, and appear once the viewport

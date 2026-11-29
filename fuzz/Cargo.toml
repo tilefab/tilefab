@@ -53,3 +53,10 @@ path = "fuzz_targets/line_editor.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "from_ansi"
+path = "fuzz_targets/from_ansi.rs"
+test = false
+doc = false
+bench = false

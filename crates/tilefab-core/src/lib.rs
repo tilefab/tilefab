@@ -7,6 +7,7 @@
 // The entire public API is documented; the lint catches omissions.
 #![warn(missing_docs)]
 
+mod ansi;
 pub mod buffer;
 pub mod convert;
 pub mod layout;

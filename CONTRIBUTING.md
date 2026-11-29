@@ -128,16 +128,17 @@ cargo mutants -p tilefab-input -j 4    # the line editor and its history
 
 On the line widget and the line editor, every mutant is caught by the tests (checked on 27 November 2026: 448 mutants for the widget, 639 for the editor). One more is excluded in `.cargo/mutants.toml`, with its reason: it computes the same value as the code, so no test can catch it. The timeouts are mutants that loop forever: the tests catch them too.
 
-Fuzzing with libFuzzer (`fuzz/`, a crate outside the workspace; once: `rustup toolchain install nightly --profile minimal && cargo install --locked cargo-fuzz`). Four targets, each checking invariants rather than only the absence of a panic:
+Fuzzing with libFuzzer (`fuzz/`, a crate outside the workspace; once: `rustup toolchain install nightly --profile minimal && cargo install --locked cargo-fuzz`). Five targets, each checking invariants rather than only the absence of a panic:
 
 - `buffer_set_string`: successive `Buffer::set_stringn` writes with tricky text (wide characters, combining marks, emoji sequences, control characters), at positions inside and outside the buffer; the buffer invariants hold after each write (one printable grapheme of width 1 or 2 per cell, a wide character always followed by its continuation);
+- `from_ansi`: `Text::from_ansi` and `Line::from_ansi` with text mixing SGR and other escape sequences (whole or cut), C1 and bidi controls; no span holds a control character, an ESC or a bidi control, and the drawn text keeps the buffer invariants;
 - `line_widget`: `LineWidget` with an arbitrary composition (grammar tokens and raw text), lists, setter calls and widths; `build`, the setters and the drawing never panic, the buffer invariants hold, and nothing is written outside the first row of the area;
 - `layout_split`: `Layout::split` with arbitrary constraints, margins and spacing; one rectangle per constraint, within the area, none overlapping.
 - `line_editor`: `LineEditor` with arbitrary commands, pastes, `set_value` calls and renders at any width; the line never exceeds `max_len` nor holds a control character, the cursor stays in the line, and the rendered buffer keeps its invariants.
 
 ```sh
 cd fuzz
-cargo +nightly fuzz run line_widget -- -max_total_time=60   # or buffer_set_string, layout_split, line_editor
+cargo +nightly fuzz run line_widget -- -max_total_time=60   # or buffer_set_string, from_ansi, layout_split, line_editor
 cargo +nightly fuzz run line_widget artifacts/line_widget/crash-…   # replay a crash
 ```
 
