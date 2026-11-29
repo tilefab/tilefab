@@ -14,6 +14,9 @@ break the API).
 - `EditorConfig::auto_history` and `LineEditor::add_history` (`tilefab-input`): turn off the
   recording of every submitted line, and record the chosen ones, hints and history file
   included.
+- `Text::from_ansi` and `Line::from_ansi` (`tilefab-core`): text styled with SGR sequences
+  (attributes, 16, 256 and true colors) turned into styled spans; every other escape sequence,
+  control character and bidi control is removed with its payload.
 
 ## [0.1.0] - 2026-11-28
 
