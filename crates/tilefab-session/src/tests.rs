@@ -564,3 +564,19 @@ fn the_size_is_known_from_the_start_and_before_resized() {
         Size::new(80, 24)
     );
 }
+
+#[test]
+fn ctrl_l_puts_the_prompt_on_the_top_row() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let mut out = session.writer();
+    for i in 0..40 {
+        writeln!(out, "line {i}").unwrap();
+    }
+    type_text(&terminal, "draft");
+    terminal.push(ctrl('l'));
+    wait_until("the prompt at the top", || {
+        terminal.screen_lines()[0] == "> draft"
+    });
+    assert!(terminal.screen_lines()[1..].iter().all(String::is_empty));
+    session.finish_blocking(None).unwrap();
+}

@@ -38,6 +38,9 @@ break the API).
   exit code, instead of being ignored for the rest of the process.
 - `Session::size` and `SessionWriter::terminal_size`: the terminal size, from the start and
   updated before `SessionEvent::Resized`; `SessionWriter::capture_with_size` for tests.
+- Ctrl+L clears the screen: `EditorCommand::ClearScreen` in the default keymap gives
+  `EditorEvent::ClearScreen`, which the session turns into a clear of the screen;
+  widget-demo too.
 
 ### Changed
 

@@ -731,7 +731,7 @@ can be changed key by key:
 use tilefab::crossterm::event::{KeyCode, KeyModifiers};
 use tilefab::{EditorCommand, KeyBinding, LineEditor};
 
-/// Ctrl+L clears the whole line.
+/// Ctrl+L clears the whole line (instead of asking for a clear of the screen).
 fn bind_ctrl_l(editor: &mut LineEditor) {
     if let Some(key) = KeyBinding::new(KeyCode::Char('l'), KeyModifiers::CONTROL) {
         let _previous = editor.keymap_mut().bind(key, EditorCommand::KillLine);
@@ -762,7 +762,8 @@ spawns no task, so it works with any executor.
   an empty line), `Eof` (Ctrl+D on an empty line). The future can be dropped and created again (in a `select!`) without losing
   an event.
 - `session.add_history(line)`, `clear_screen()` and `set_prompt(…)` are queued after the
-  output already written.
+  output already written. Ctrl+L clears the screen too, without an event (rebind it in the
+  keymap to use it otherwise); with the editor alone, it gives `EditorEvent::ClearScreen`.
 - `session.size()` is the terminal size, known from the start and updated before `Resized`
   is sent; `writer.terminal_size()` gives it to code that only holds a writer (to lay a table
   out at the terminal width, for instance).

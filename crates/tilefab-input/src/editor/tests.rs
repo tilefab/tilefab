@@ -1281,3 +1281,20 @@ fn ctrl_c_abandons_the_line_like_readline() {
     );
     assert_eq!(shown(&e), "lib sc|");
 }
+
+#[test]
+fn ctrl_l_asks_for_a_clear_and_keeps_the_line() {
+    use crossterm::event::{KeyCode, KeyEvent};
+    let ctrl = KeyModifiers::CONTROL;
+    let key = |code, modifiers| KeyEvent::new(code, modifiers);
+    let mut e = editor("lib s|c");
+    assert_eq!(
+        e.handle_key(key(KeyCode::Char('l'), ctrl)),
+        EditorEvent::ClearScreen
+    );
+    assert_eq!(shown(&e), "lib s|c");
+    assert_eq!(
+        Keymap::emacs().command_for(key(KeyCode::Char('l'), ctrl)),
+        Some(Command::ClearScreen)
+    );
+}

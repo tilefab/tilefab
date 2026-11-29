@@ -61,7 +61,7 @@ Keys typed while it waits are echoed by the terminal but not read: stdin is the 
 | `start <name> "<composition>"` | the same, with a composition for this task only (the current one does not change) |
 | `list` | logs the running tasks and their progress |
 | `compose "<composition>"` | sets the composition of the tasks started next, for instance `compose "N B0 P B0 L"`; the composition goes between double quotes. An invalid composition is an ERROR and the current one is kept; a composition wider than 80 columns gives a WARN. Without an argument, shows the current composition. Each task keeps the composition it started with |
-| `clear` | clears the screen; the prompt goes to the top row (the terminal history is kept) |
+| `clear` | clears the screen; the prompt goes to the top row (the terminal history is kept); Ctrl+L does the same |
 | `help` | logs the list of commands |
 | `quit`, `exit`, Ctrl+C, Ctrl+D (on an empty line) | clean exit |
 
@@ -122,6 +122,7 @@ The prompt uses the line editor of `tilefab-input`: readline-style Emacs keys, U
 | Tab, Shift+Tab | complete the command name (see below); with nothing to complete, Tab accepts the hint |
 | Esc | hide the hint; back to the typed line while browsing the history |
 | Enter (Ctrl+J, Ctrl+M) | run the line |
+| Ctrl+L | clear the screen, like `clear` (the line being typed is kept) |
 
 **History.** Lines run at the prompt are saved, each one once (the latest wins), up to 1000. A line that starts with a space is not saved. The file is `$TILEFAB_HISTORY` if set, else `$XDG_STATE_HOME/tilefab/history`, else `~/.local/state/tilefab/history`; on Windows, `%LOCALAPPDATA%\tilefab\history` replaces the last two. On Unix, it is private to the user (mode `0600`). `TILEFAB_HISTORY= cargo run` runs without a history file. The headless mode has no history.
 
