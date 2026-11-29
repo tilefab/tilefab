@@ -33,7 +33,7 @@ use super::style::{Color, Modifier, Style};
 /// Number of screen columns occupied by a grapheme: 0, 1, or 2.
 ///
 /// Control characters and the other characters tilefab never shows
-/// ([`is_forbidden`](crate::is_forbidden): bidi controls…) count as 0 (the buffer ignores
+/// ([`is_forbidden`]: bidi controls…) count as 0 (the buffer ignores
 /// them), as do zero-width graphemes. A cell holds at most two columns: a grapheme reported wider is shown as a
 /// space (see [`Cell`]), so it counts as 1.
 pub fn grapheme_width(grapheme: &str) -> usize {
@@ -254,7 +254,7 @@ impl std::fmt::Debug for Symbol {
 /// [`Cell::new`] and [`Cell::set_symbol`] keep only the first grapheme of the string they
 /// are given, and replace it with a space if it contains a control character (such as
 /// `ESC`, `BEL` or a line feed) or another forbidden character (a bidi control: see
-/// [`is_forbidden`](crate::is_forbidden)), is zero-width (a lone combining mark) or is wider than two
+/// [`is_forbidden`]), is zero-width (a lone combining mark) or is wider than two
 /// columns: no escape sequence can reach the terminal through a cell, and a cell always
 /// prints as many columns as [`Cell::width`] says. A continuation is only created by
 /// [`Buffer::write_grapheme`] (and `Buffer::set_string`), right after a wide character.
