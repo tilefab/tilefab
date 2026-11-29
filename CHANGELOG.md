@@ -36,6 +36,8 @@ break the API).
   `SimulatedTerminal::fail_writes` makes every write fail, for tests of that case.
 - `Session` (`signals`): after `finish`, SIGTERM and SIGHUP end the process at once with their
   exit code, instead of being ignored for the rest of the process.
+- `Session::size` and `SessionWriter::terminal_size`: the terminal size, from the start and
+  updated before `SessionEvent::Resized`; `SessionWriter::capture_with_size` for tests.
 
 ### Changed
 

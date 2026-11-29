@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::sync::Arc;
 
+use tilefab_core::layout::Size;
 use tilefab_core::style::{Color, Modifier, Style};
 use tilefab_core::text::Line;
 
@@ -70,12 +71,25 @@ impl SessionWriter {
     /// assert_eq!(line.spans[0].content, "ok");
     /// assert_eq!(line.spans[1].content, ": 3 files");
     /// ```
+    ///
+    /// Its [`terminal_size`](Self::terminal_size) is 80 × 24: see
+    /// [`capture_with_size`](Self::capture_with_size) for another one.
     #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn capture() -> (SessionWriter, crate::testing::CapturedLines) {
+        Self::capture_with_size(Size::new(80, 24))
+    }
+
+    /// [`capture`](Self::capture), with `size` as its
+    /// [`terminal_size`](Self::terminal_size): for deterministic tests of code that lays its
+    /// output out at the terminal width.
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn capture_with_size(size: Size) -> (SessionWriter, crate::testing::CapturedLines) {
         let (sender, receiver) = std::sync::mpsc::channel();
         let mut shared = Shared::new(usize::MAX, crate::AfterClose::Discard);
         shared.capture = Some(sender);
+        shared.set_size(size);
         (
             SessionWriter::new(Arc::new(shared)),
             crate::testing::CapturedLines::new(receiver),
@@ -88,6 +102,15 @@ impl SessionWriter {
     /// Whether the session is closed (tests).
     pub(crate) fn shared_is_closed(&self) -> bool {
         self.shared.lock().writers == crate::shared::WriterState::Closed
+    }
+}
+
+impl SessionWriter {
+    /// The terminal size known to the session (see [`Session::size`](crate::Session::size)),
+    /// for code that only holds a writer: a logger, a background task that wraps its output.
+    #[must_use]
+    pub fn terminal_size(&self) -> Size {
+        self.shared.size()
     }
 }
 
