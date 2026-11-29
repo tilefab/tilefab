@@ -6,7 +6,8 @@ Scenarios:
 
   * `session`: background output while typing keeps the edited line; the submitted line
     stays visible with its prompt, followed by the response; a resize to 120 x 36 is
-    reported as `Resized { cols: 120, rows: 36 }`; Ctrl+C is reported as `Interrupted`;
+    reported as `Resized { cols: 120, rows: 36 }`; Ctrl+C on a line is reported as
+    `Interrupted`, the line stays above with `^C` and the prompt is empty again;
     `quit` finishes the session, prints its message and restores cooked mode;
   * `signals` (Unix): SIGTERM gives `Terminated`, the program finishes normally and exits
     with 143; a second SIGTERM 1.5 s later, during a deliberately slow shutdown, exits with
@@ -86,8 +87,12 @@ def scenario_session(rows: int, cols: int, prefill: int) -> list:
     check.ok(bool(echo) and bool(response) and echo[0] < response[0], "the submitted line is not shown with its prompt before the response")
     term.resize(36, 120)
     check.ok(term.wait_for("resized 120x36"), "resize not reported as 120x36")
-    term.send("\x03")
+    # Ctrl+C on a line abandons it, readline-style: kept above with `^C`, an empty prompt.
+    term.send("draft\x03")
     check.ok(term.wait_for("interrupted"), "Ctrl+C not reported")
+    check.ok("> draft^C" in term.all_lines(), "the abandoned line is not shown with ^C")
+    term.wait_idle(0.3)
+    check.ok(prompt_row(term) == ">", "the line was not cleared by Ctrl+C: %r" % prompt_row(term))
     term.send("quit\r")
     code = term.wait_exit(5.0)
     check.ok(code == 0, "exit code %r after quit" % code)

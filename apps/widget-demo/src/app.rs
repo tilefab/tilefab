@@ -494,7 +494,7 @@ impl App {
         match self.editor.handle_key(key) {
             EditorEvent::Submit(line) => self.accept_line(&line),
             // Ctrl+C, or Ctrl+D on an empty line.
-            EditorEvent::Interrupt | EditorEvent::Eof => self.should_quit = true,
+            EditorEvent::Interrupt { .. } | EditorEvent::Eof => self.should_quit = true,
             // `Changed`, `Ignored`, and any event a later tilefab version adds: nothing to do.
             _ => {}
         }

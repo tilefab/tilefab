@@ -52,7 +52,7 @@ const KEYBOARD_POLL: Duration = Duration::from_millis(50);
 ///     match session.next_event().await? {
 ///         SessionEvent::Line(line) if line == "quit" => break,
 ///         SessionEvent::Line(line) => writeln!(out, "you typed {line:?}")?,
-///         SessionEvent::Interrupted | SessionEvent::Eof => break,
+///         SessionEvent::Interrupted { .. } | SessionEvent::Eof => break,
 ///         _ => {}
 ///     }
 /// }

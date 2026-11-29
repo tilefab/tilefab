@@ -639,7 +639,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             EditorEvent::Submit(line) if line == "quit" => break,
             EditorEvent::Submit(line) => terminal.insert_line(format!("you typed: {line}")),
             // Ctrl+C, or Ctrl+D on an empty line.
-            EditorEvent::Interrupt | EditorEvent::Eof => break,
+            EditorEvent::Interrupt { .. } | EditorEvent::Eof => break,
             _ => {}
         }
     }
@@ -757,8 +757,9 @@ spawns no task, so it works with any executor.
   dropped (a writer waits when too much output is queued), and escape sequences other than
   SGR colors are removed.
 - `session.next_event().await` returns a `SessionEvent`: `Line` (Enter; the line is also
-  printed above, after its prompt), `Resized`, `Interrupted` (Ctrl+C), `Eof` (Ctrl+D on an
-  empty line). The future can be dropped and created again (in a `select!`) without losing
+  printed above, after its prompt), `Resized`, `Interrupted { abandoned }` (Ctrl+C: as in
+  readline, the line is cleared, and printed above with `^C`; `abandoned` is its text, empty on
+  an empty line), `Eof` (Ctrl+D on an empty line). The future can be dropped and created again (in a `select!`) without losing
   an event.
 - `session.add_history(line)`, `clear_screen()` and `set_prompt(…)` are queued after the
   output already written.
@@ -797,7 +798,9 @@ async fn run() -> io::Result<()> {
                 "" => {}
                 other => writeln!(out, "unknown command: {other}")?,
             },
-            SessionEvent::Interrupted | SessionEvent::Eof => break,
+            // Ctrl+C on an empty line, or Ctrl+D: quit. On a line, Ctrl+C only abandons it.
+            SessionEvent::Interrupted { abandoned } if abandoned.is_empty() => break,
+            SessionEvent::Eof => break,
             _ => {}
         }
     }

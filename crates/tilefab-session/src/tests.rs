@@ -385,7 +385,9 @@ fn keys_resize_and_history() {
         terminal.push(ctrl('c'));
         assert_eq!(
             session.next_event().await.unwrap(),
-            SessionEvent::Interrupted
+            SessionEvent::Interrupted {
+                abandoned: String::new()
+            }
         );
         terminal.push(ctrl('d'));
         assert_eq!(session.next_event().await.unwrap(), SessionEvent::Eof);
@@ -501,4 +503,35 @@ fn undrawn_output_is_discarded_on_request() {
     let error = session.finish_blocking(None).unwrap_err();
     assert_eq!(error.to_string(), "injected write error");
     assert_eq!(text_of(&stderr), "");
+}
+
+#[test]
+fn ctrl_c_echoes_the_abandoned_line() {
+    runtime().block_on(async {
+        let (mut session, terminal) = open(SessionOptions::new("> "));
+        let mut out = session.writer();
+        type_text(&terminal, "lib sc");
+        terminal.push(ctrl('c'));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::Interrupted {
+                abandoned: "lib sc".into()
+            }
+        );
+        writeln!(out, "after").unwrap();
+        // On an empty line: no echo.
+        terminal.push(ctrl('c'));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::Interrupted {
+                abandoned: String::new()
+            }
+        );
+        wait_until("the empty prompt", || prompt_row(&terminal) == ">");
+        session.finish(None).await.unwrap();
+        let lines = terminal.all_lines();
+        let echo = lines.iter().position(|line| line == "> lib sc^C").unwrap();
+        assert_eq!(lines[echo + 1], "after");
+        assert_eq!(lines.iter().filter(|line| line.ends_with("^C")).count(), 1);
+    });
 }

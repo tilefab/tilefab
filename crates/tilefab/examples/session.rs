@@ -6,8 +6,8 @@
 //! ```
 //!
 //! A thread prints a `tick` line every 500 ms while you type (`--quiet` turns it off).
-//! Commands: `clear`, `quit`; any other line is echoed back. Ctrl+C, Ctrl+D and the resizes
-//! are reported. With the `signals` feature, SIGTERM and SIGHUP end it through the same
+//! Commands: `clear`, `quit`; any other line is echoed back. Ctrl+C abandons the line (and
+//! quits on an empty one), Ctrl+D quits, the resizes are reported. With the `signals` feature, SIGTERM and SIGHUP end it through the same
 //! shutdown, and it exits with the signal's code. `TILEFAB_SESSION_SLOW_EXIT=<ms>` makes the
 //! shutdown after a signal take that long (to try a second signal), and
 //! `TILEFAB_SESSION_SLEEP_AFTER=<ms>` makes the program wait that long after the session (a
@@ -71,7 +71,9 @@ async fn run(quiet: bool) -> io::Result<Option<i32>> {
                 other => writeln!(out, "you typed: {other}")?,
             },
             Ok(SessionEvent::Resized { cols, rows }) => writeln!(out, "resized {cols}x{rows}")?,
-            Ok(SessionEvent::Interrupted) => writeln!(out, "interrupted")?,
+            // The line was abandoned (printed above with `^C`); Ctrl+C on an empty line quits.
+            Ok(SessionEvent::Interrupted { abandoned }) if abandoned.is_empty() => break,
+            Ok(SessionEvent::Interrupted { .. }) => writeln!(out, "interrupted")?,
             Ok(SessionEvent::Eof) => break,
             #[cfg(feature = "signals")]
             Ok(SessionEvent::Terminated { signal }) => {

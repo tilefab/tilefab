@@ -187,7 +187,15 @@ impl<S: Screen> Owner<S> {
                 }
                 self.send(SessionEvent::Line(line));
             }
-            EditorEvent::Interrupt => self.send(SessionEvent::Interrupted),
+            EditorEvent::Interrupt { abandoned } => {
+                if self.echo && !abandoned.is_empty() {
+                    let mut echo = self.prompt.clone();
+                    echo.spans.push(Span::raw(abandoned.clone()));
+                    echo.spans.push(Span::raw("^C"));
+                    self.queue_rows(vec![echo], 0);
+                }
+                self.send(SessionEvent::Interrupted { abandoned });
+            }
             EditorEvent::Eof => self.send(SessionEvent::Eof),
             // `Changed`, `Ignored`: the next frame redraws the line.
             _ => {}
