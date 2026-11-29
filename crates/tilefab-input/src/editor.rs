@@ -50,8 +50,9 @@ pub struct EditorConfig {
     pub interrupt_clears_line: bool,
     /// Show hints (autosuggestions) after the line (default true).
     pub hints: bool,
-    /// Tab accepts the whole hint when completion has nothing to do (no completer, no
-    /// candidate, or the word is already complete) (default false).
+    /// Tab accepts the next word of the hint, like `Alt+F`, when completion has nothing to do
+    /// (no completer, no candidate, or the word is already complete) (default false). `→`
+    /// still accepts the whole hint.
     pub tab_accepts_hint: bool,
     /// Maximum number of rows of the completion menu (default 5).
     pub menu_max_rows: u16,
@@ -796,7 +797,7 @@ impl LineEditor {
             Command::Cancel => self.cancel(),
             Command::ReverseSearch => self.start_search(),
             Command::Complete => match self.complete(false) {
-                EditorEvent::Ignored if self.config.tab_accepts_hint => self.accept_hint(false),
+                EditorEvent::Ignored if self.config.tab_accepts_hint => self.accept_hint(true),
                 event => event,
             },
             Command::CompletePrevious => self.complete(true),

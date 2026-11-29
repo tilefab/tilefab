@@ -748,13 +748,13 @@ fn tab_with_no_candidate_or_no_completer_is_ignored() {
 }
 
 #[test]
-fn tab_accepts_the_hint_only_when_enabled_and_completion_has_nothing_to_do() {
+fn tab_accepts_one_word_of_the_hint_only_when_enabled_and_completion_has_nothing_to_do() {
     let history = || with_history(&["start alpha now"]).history;
     let config = EditorConfig {
         tab_accepts_hint: true,
         ..EditorConfig::default()
     };
-    // Completion first: the command name, then the hint for the rest.
+    // Completion first: the command name, then the hint, one word at a time.
     let mut e = LineEditor::new(config.clone())
         .with_completer(Names(&["start", "list"]))
         .with_history(history());
@@ -762,14 +762,17 @@ fn tab_accepts_the_hint_only_when_enabled_and_completion_has_nothing_to_do() {
     assert_eq!(e.execute(Command::Complete), EditorEvent::Changed);
     assert_eq!(shown(&e), "start |");
     assert_eq!(e.execute(Command::Complete), EditorEvent::Changed);
+    assert_eq!(shown(&e), "start alpha|");
+    assert_eq!(e.execute(Command::Complete), EditorEvent::Changed);
     assert_eq!(shown(&e), "start alpha now|");
+    assert_eq!(e.execute(Command::Complete), EditorEvent::Ignored);
     let _ = e.execute(Command::Undo);
-    assert_eq!(shown(&e), "start |");
-    // Without a completer too.
+    assert_eq!(shown(&e), "start alpha|");
+    // Inside an argument the completer does not know: the rest of that word only.
     let mut plain = LineEditor::new(config).with_history(history());
-    type_text(&mut plain, "sta");
+    type_text(&mut plain, "start al");
     assert_eq!(plain.execute(Command::Complete), EditorEvent::Changed);
-    assert_eq!(shown(&plain), "start alpha now|");
+    assert_eq!(shown(&plain), "start alpha|");
     // Disabled (the default): Tab leaves the hint alone.
     let mut off = LineEditor::new(EditorConfig::default())
         .with_completer(Names(&["start"]))
