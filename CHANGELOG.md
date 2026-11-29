@@ -17,6 +17,9 @@ break the API).
 - `Text::from_ansi` and `Line::from_ansi` (`tilefab-core`): text styled with SGR sequences
   (attributes, 16, 256 and true colors) turned into styled spans; every other escape sequence,
   control character and bidi control is removed with its payload.
+- `Terminal::insert_rows`, `pending_rows`, `pending_room` and `take_dropped_rows`
+  (`tilefab-term`): hand rows over without ever dropping one, as many as there is room for,
+  and count the rows the limits dropped.
 
 ## [0.1.0] - 2026-11-28
 

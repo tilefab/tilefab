@@ -182,10 +182,40 @@ fn main() {
 }
 ```
 
-The lines are written by the next `draw`. At most `MAX_PENDING_LINES` (1,000) rows are kept
-from one call: beyond that, the oldest are dropped, with a warning. When the viewport fills
-the whole screen, there is no room above it: the lines wait, and appear once the viewport
-shrinks or the window grows.
+The lines are written by the next `draw`. At most `MAX_PENDING_LINES` (1,000) rows wait at
+once: beyond that, the oldest are dropped, with a warning, and `take_dropped_rows()` counts
+them. When the viewport fills the whole screen, there is no room above it: the lines wait, and
+appear once the viewport shrinks or the window grows.
+
+**Losing nothing.** An application whose output must never be dropped (a long report, logs
+during a burst) keeps the rows in its own queue and hands them over with `insert_rows`, which
+takes at most `pending_room()` of them and leaves the others in the queue. A `draw` with room
+on screen writes all pending rows; when it had none, the rows wait in the queue, bounded as the
+application chooses (by making its producers wait, for instance). A row queued at a larger
+width is wrapped again, never cut.
+
+```rust
+use std::collections::VecDeque;
+use std::io;
+
+use tilefab::{DefaultTerminal, Line, wrap};
+
+fn print_report(terminal: &mut DefaultTerminal, report: &[String]) -> io::Result<()> {
+    let mut queue = VecDeque::from(wrap::wrap_lines(
+        report.iter().map(|line| Line::from(line.as_str())),
+        terminal.area().width,
+    ));
+    while !queue.is_empty() {
+        terminal.insert_rows(&mut queue);
+        let room = terminal.pending_room();
+        terminal.draw(|_| {})?;
+        if terminal.pending_room() <= room {
+            break; // no room on screen: the rest waits in `queue` for a later frame
+        }
+    }
+    Ok(())
+}
+```
 
 For rows drawn by hand, `insert_before(height, render)` gives a buffer of `height` rows, as
 wide as the screen, to fill. `tilefab::wrap::wrap_lines` cuts lines into rows the same way as
