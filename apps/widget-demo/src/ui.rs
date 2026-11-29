@@ -89,15 +89,15 @@ mod tests {
             KeyCode::Tab,
             KeyModifiers::NONE,
         )));
-        // Six commands with descriptions: one per row, up to the 5-row limit.
+        // Seven commands with descriptions: one per row, up to the 5-row limit.
         assert_eq!(viewport_height(&app, 80), 1 + 1 + 5);
         let rows = render(&mut app, 40, 7);
         assert_eq!(rows[0], "t0");
         assert_eq!(rows[1], "> start");
         assert!(rows[2].starts_with("start    start a task"), "{rows:?}");
         // The last visible row says how many commands are hidden.
-        assert!(rows[6].starts_with("quit"), "{rows:?}");
-        assert!(rows[6].ends_with("(+1 more)"), "{rows:?}");
+        assert!(rows[6].starts_with("help"), "{rows:?}");
+        assert!(rows[6].ends_with("(+2 more)"), "{rows:?}");
         // Esc closes it: the viewport shrinks back.
         app.handle_event(AppEvent::Key(KeyEvent::new(
             KeyCode::Esc,

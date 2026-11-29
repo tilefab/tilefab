@@ -20,6 +20,9 @@ break the API).
 - `Terminal::insert_rows`, `pending_rows`, `pending_room` and `take_dropped_rows`
   (`tilefab-term`): hand rows over without ever dropping one, as many as there is room for,
   and count the rows the limits dropped.
+- `Terminal::clear_screen` (`tilefab-term`): a queued clear of the visible screen, applied by
+  the next `draw` after the pending rows, with the inline viewport moved to the top row.
+- `widget-demo`: a `clear` command.
 
 ## [0.1.0] - 2026-11-28
 

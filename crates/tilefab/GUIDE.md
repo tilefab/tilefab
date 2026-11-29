@@ -45,6 +45,25 @@ printed and the height grows: it is the natural place for a prompt. Shrinking ke
 place too, when lines printed in the same frame fill the freed rows (see
 [Several rows and a variable height](#several-rows-and-a-variable-height)).
 
+**Clearing the screen.** `clear_screen` queues a clear of the whole visible screen, for a
+`clear` command: on the next `draw`, the lines queued before it are printed, then the screen
+is erased and the viewport is drawn on the top row, all in one synchronized write. The
+viewport then sits at the top and moves down as lines are printed above it, until it reaches
+the bottom of the screen, where the usual rules apply again. The terminal history (the
+scrollback) is not erased. An escape sequence written by hand could not do this: it would
+never reach the terminal (see [Printing above the viewport](#printing-above-the-viewport)).
+
+```rust
+use std::io;
+
+use tilefab::DefaultTerminal;
+
+fn clear_command(terminal: &mut DefaultTerminal) -> io::Result<()> {
+    terminal.clear_screen();
+    terminal.draw(|_frame| { /* the prompt, as in every frame */ })
+}
+```
+
 ## Setting the terminal up
 
 Three functions set everything up in one call, and return a `DefaultTerminal`:

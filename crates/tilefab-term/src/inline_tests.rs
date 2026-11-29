@@ -975,3 +975,46 @@ fn insert_lines_does_nothing_in_fullscreen() {
     let bytes = String::from_utf8_lossy(term.backend().writer());
     assert!(!bytes.contains("ignored"));
 }
+
+// --- clear_screen ---------------------------------------------------------------------------
+
+#[test]
+fn clear_screen_puts_the_viewport_at_the_top_in_one_block() {
+    for mode in [ScrollMode::Screen, ScrollMode::Region, ScrollMode::Fallback] {
+        let mut rig = Rig::new(H as usize, 2, mode);
+        let logs: Vec<String> = (0..50).map(|i| format!("log{i}")).collect();
+        let logs: Vec<&str> = logs.iter().map(String::as_str).collect();
+        rig.commit(&logs, &["status", "> "]);
+        assert_bottom(&rig, &["status", ">"]);
+        rig.term.clear_screen();
+        rig.term.insert_before(1, |buf| {
+            buf.set_string(0, 0, "after", Style::new());
+        });
+        let stats = rig.commit(&[], &["status", "> x"]);
+        assert!(stats.erased_screen, "{mode:?}");
+        let screen = rig.screen();
+        assert_eq!(
+            &screen[..3],
+            ["after", "status", "> x"],
+            "{mode:?}: {screen:#?}"
+        );
+        assert!(
+            screen[3..].iter().all(String::is_empty),
+            "{mode:?}: {screen:#?}"
+        );
+        // The logs that had scrolled off stay in the history (the visible ones are erased).
+        assert!(
+            rig.sim.scrollback.iter().any(|line| line == "log30"),
+            "{mode:?}: scrollback lost: {:?}",
+            rig.sim.scrollback
+        );
+        // Typing still works; output scrolls normally once the screen fills.
+        rig.commit(&[], &["status", "> xy"]);
+        assert_eq!(rig.screen()[2], "> xy");
+        let more: Vec<String> = (0..20).map(|i| format!("more{i}")).collect();
+        let more: Vec<&str> = more.iter().map(String::as_str).collect();
+        rig.commit(&more, &["status", "> xy"]);
+        assert_bottom(&rig, &["status", "> xy"]);
+        assert_eq!(rig.screen()[H as usize - 3], "more19", "{mode:?}");
+    }
+}

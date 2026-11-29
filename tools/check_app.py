@@ -373,6 +373,38 @@ def scenario_line_editor(rows: int, cols: int, prefill: int) -> list:
     return check.failures
 
 
+def scenario_clear(rows: int, cols: int, prefill: int) -> list:
+    """`clear` after enough output to fill the screen: the screen is erased and the prompt
+    goes to the top row, typing still works, and later output scrolls normally once the
+    screen is full again."""
+    check = Check()
+    term = launch(rows, cols, prefill)
+    for _ in range(4):
+        term.send("help\r")
+        term.wait_idle(0.3)
+    p = prompt_row(term)
+    check.ok(p == rows - 1, "prompt on row %r before clear, expected the bottom" % p)
+    term.send("clear\r")
+    term.wait_idle(0.5)
+    lines = term.screen_lines()
+    p = prompt_row(term)
+    # The echoed `> clear` line is not drawn by the demo: the prompt is on the top row.
+    check.ok(p == 0, "prompt on row %r after clear, expected 0: %r" % (p, lines[:3]))
+    check.ok(all(not line for line in lines[1:]), "rows left below the prompt after clear")
+    term.send("ab")
+    term.wait_idle(0.3)
+    check.ok(term.screen_lines()[0].rstrip() == "> ab", "typing after clear: %r" % term.screen_lines()[0])
+    term.send("\x15")
+    for _ in range(4):
+        term.send("help\r")
+        term.wait_idle(0.3)
+    p = prompt_row(term)
+    check.ok(p == rows - 1, "prompt on row %r once the screen filled again" % p)
+    quit_app(term, check)
+    term.close()
+    return check.failures
+
+
 def scenario_signals(rows: int, cols: int, prefill: int) -> list:
     """A signal from another process goes through the normal exit path."""
     check = Check()
@@ -518,6 +550,7 @@ def main() -> int:
         ("zero-width", lambda: scenario_zero_width(args.rows, args.cols, args.prefill)),
         ("zero-height", lambda: scenario_zero_height(args.rows, args.cols, args.prefill)),
         ("line-editor", lambda: scenario_line_editor(args.rows, args.cols, args.prefill)),
+        ("clear", lambda: scenario_clear(args.rows, args.cols, args.prefill)),
         ("signals", lambda: scenario_signals(args.rows, args.cols, args.prefill)),
         ("stuck", lambda: scenario_stuck(args.rows, args.cols, args.prefill)),
         ("panic", lambda: (scenario_panic_absent if args.release else scenario_panic)(args.rows, args.cols, args.prefill)),
