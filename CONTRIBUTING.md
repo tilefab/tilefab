@@ -38,7 +38,7 @@ In the demo, a single UI loop owns the `Terminal`; nothing else writes to stdout
 | `apps/quickstart/src/main.rs` | the program of `crates/tilefab/QUICKSTART.md`; its test checks that the quickstart and both READMEs show it verbatim |
 | `crates/tilefab-*`, `crates/tilefab` | the library: see below |
 | `crates/tilefab/examples/` | `fullscreen.rs` (full screen), `inline.rs` (variable-height viewport), `panic_report.rs` (a panic in the render function after a resize, for `check_default_terminal.py`), `session.rs` (the prompt session, for `check_session.py`) and `cell_alloc.rs` (allocations and time per frame: `cargo run --release --example cell_alloc`) |
-| `tools/` | pty harness (`pty_harness.py`), checks (`check_app.py`, `check_inline.py`, `check_default_terminal.py`, `check_session.py`), video recording and analysis (`record_check.sh`, `frames_check.py`) |
+| `tools/` | pty harness (`pty_harness.py`), checks (`check_app.py`, `check_inline.py`, `check_default_terminal.py`, `check_session.py`), video recording and analysis (`record_check.sh`, `frames_check.py`), release (`bump_version.sh`) |
 
 ### The library: one Cargo workspace, one crate per layer
 
@@ -90,7 +90,7 @@ cargo package -p tilefab-core … -p tilefab -p widget-demo   # each published c
 cargo semver-checks -p tilefab-core … --baseline-rev <last v* tag>   # no breaking change without a new version
 ```
 
-The packaging check needs the network (the crates.io index); `tools/ci.sh` runs it with `--allow-dirty`, so that it also checks uncommitted work. `cargo semver-checks` compares each library crate with the newest `v*` tag, and is skipped as long as there is none. A new toolchain may need a newer `cargo-semver-checks` (rustdoc JSON format): update its version in `tools/ci.sh` and `.github/workflows/ci.yml` with `rust-toolchain.toml`.
+The packaging check needs the network (the crates.io index); `tools/ci.sh` runs it with `--allow-dirty`, so that it also checks uncommitted work. `cargo semver-checks` compares each library crate with the newest `v*` tag, and is skipped as long as there is none. Between two releases, the version is still the one of that tag: a change that needs more than a patch release is then only reported (a warning in CI), and it fails once the version is bumped to a level too low. A new toolchain may need a newer `cargo-semver-checks` (rustdoc JSON format): update its version in `tools/ci.sh` and `.github/workflows/ci.yml` with `rust-toolchain.toml`.
 
 The workflow `.github/workflows/advisories.yml` checks the RustSec advisories again every Monday, for both lock files, so that an advisory published on a dependency already locked does not wait for the next push; it can also be started by hand from the Actions tab.
 
@@ -156,19 +156,32 @@ The frame commit tests (`crates/tilefab-term/src/inline_tests.rs`) replay the em
 ## Releasing
 
 The library crates and `widget-demo` share one version (`version` in the root `Cargo.toml`);
-`quickstart` is never published. For a new version:
+`quickstart` is never published. The version only changes when releasing, never on a
+regular push: `tools/bump_version.sh` does the work, and needs
+[cargo-release](https://github.com/crate-ci/cargo-release) 1.1.7
+(`cargo install --locked cargo-release@1.1.7`).
 
-1. Choose the number: in `0.x`, a breaking change needs a new minor version (0.1 → 0.2), which
-   `cargo semver-checks` enforces against the last tag.
-2. Set it in the root `Cargo.toml`, in both `[workspace.package]` and `[workspace.dependencies]`,
-   then run `cargo check` to update `Cargo.lock`.
-3. In `CHANGELOG.md`, move the `[Unreleased]` entries to a new `[x.y.z] - YYYY-MM-DD` section and
-   update the comparison links at the bottom.
-4. Merge it to `main` with a green CI, then, from an up-to-date `main` with no uncommitted
-   change: `cargo publish --workspace --dry-run`, then `cargo publish --workspace`, which
-   publishes the crates in the order of their dependencies.
-5. Tag the release commit and push the tag: `git tag -a vX.Y.Z -m "tilefab X.Y.Z"`,
-   `git push origin vX.Y.Z`.
+1. Choose the level: in `0.x`, a breaking change needs `minor` (0.1 → 0.2), anything else
+   `patch`; `major` gives 1.0.0. A warning of `cargo semver-checks` in the CI of `main` already
+   tells whether the changes since the last tag need more than a patch release.
+2. From an up-to-date `main`: `tools/bump_version.sh patch` (or `minor`, `major`, `X.Y.Z`). On a
+   new `release-X.Y.Z` branch, it sets the version in the root `Cargo.toml`
+   (`[workspace.package]` and `[workspace.dependencies]`) and `Cargo.lock`, turns `[Unreleased]`
+   of `CHANGELOG.md` into `[X.Y.Z] - YYYY-MM-DD` with its comparison link (replacements in
+   `[package.metadata.release]` of `crates/tilefab/Cargo.toml`), updates the `tilefab = "X.Y"`
+   snippets of the documentation, runs `tools/ci.sh` (where `cargo semver-checks` fails if the
+   level is too low), and commits.
+3. Push the branch and open the pull request (`git push -u origin release-X.Y.Z`,
+   `gh pr create --fill`), then merge it with a green CI.
+4. From the up-to-date `main`: `tools/bump_version.sh --tag` creates the annotated `vX.Y.Z` tag
+   and pushes it.
+5. To publish on crates.io: `cargo publish --workspace --dry-run`, then
+   `cargo publish --workspace`, which publishes the crates in the order of their dependencies.
+
+`widget-demo --version` shows the version and, in a checkout of the repository, the commit it
+was built from (`apps/widget-demo/build.rs`): `0.2.0` at the `v0.2.0` tag, `0.2.0+12.g8d0ce0c`
+12 commits after it, `0.2.0+g8d0ce0c` with no such tag below the commit. Every build can thus be
+identified without changing the version.
 
 The crates are owned on crates.io by the maintainers and by a team of the `tilefab` GitHub
 organization (`cargo owner --add github:tilefab:<team> <crate>`), so that publishing does not

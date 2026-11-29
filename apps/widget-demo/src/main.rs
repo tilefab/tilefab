@@ -41,10 +41,23 @@ const TICK: Duration = Duration::from_millis(100);
 /// Maximum keyboard thread wait before releasing the crossterm reader.
 const KEYBOARD_POLL: Duration = Duration::from_millis(50);
 
+/// The version shown by `--version`: the package version and, in a git checkout, the commit
+/// it was built from (`0.2.0+12.g8d0ce0c`; see build.rs).
+const VERSION: &str = env!("WIDGET_DEMO_VERSION");
+
 /// The application terminal: buffered output sends each frame in a single `write`.
 type AppTerminal = Terminal<BufWriter<Stdout>>;
 
 fn main() -> Result<()> {
+    // The only option: every other argument is ignored, as before it existed.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--version" || arg == "-V")
+    {
+        println!("widget-demo {VERSION}");
+        return Ok(());
+    }
+
     // color-eyre installs its own panic hook (readable report); it must be installed BEFORE
     // the library's hook, which restores the terminal and then delegates to color-eyre.
     color_eyre::install()?;
@@ -441,6 +454,29 @@ mod tests {
     use tilefab::{Line, Position, Size};
 
     use super::*;
+
+    #[test]
+    fn version_starts_with_the_package_version() {
+        let suffix = VERSION
+            .strip_prefix(env!("CARGO_PKG_VERSION"))
+            .expect("the version starts with the package version");
+        // Nothing, or the commit: `+g<hash>` or `+<count>.g<hash>`.
+        if let Some(build) = suffix.strip_prefix('+') {
+            let hash = build
+                .split_once(".g")
+                .map_or(build.strip_prefix('g'), |(count, hash)| {
+                    assert!(count.parse::<u32>().is_ok(), "commit count in {VERSION}");
+                    Some(hash)
+                });
+            let hash = hash.unwrap_or_else(|| panic!("commit in {VERSION}"));
+            assert!(
+                hash.len() >= 7 && hash.chars().all(|c| c.is_ascii_hexdigit()),
+                "hash in {VERSION}"
+            );
+        } else {
+            assert!(suffix.is_empty(), "unexpected suffix in {VERSION}");
+        }
+    }
 
     #[test]
     fn dropped_logs_are_reported_once() {
