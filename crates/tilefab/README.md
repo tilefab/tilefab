@@ -74,7 +74,8 @@ explains each line.
 - **`LineEditor`**: a readline-style prompt with history, hints and completion.
 - **`Session`** (feature `tokio`): the whole prompt program ready-made: a writer that any
   thread or task uses to print above the prompt, without losing a line, and the user's input
-  as events to `await`; termination signals restore the terminal (feature `signals`).
+  as events to `await`, status rows above the prompt, Tab completion; termination signals
+  restore the terminal (feature `signals`).
 - **Safe output**: `Text::from_ansi` keeps the SGR colors of a text and removes every other
   escape sequence, control character and bidi control.
 - Fullscreen mode too, a test backend, and no `unsafe` code.

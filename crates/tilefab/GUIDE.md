@@ -647,7 +647,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`EditorEvent::Submit` carries the line and records it in the history. With tasks drawn above
+`EditorEvent::Submit` carries the line and records it in the history. Ctrl+C gives
+`EditorEvent::Interrupt { abandoned }`: as in readline, the line is cleared and `abandoned` is
+its text, empty on an empty line (`EditorConfig::interrupt_clears_line(false)` keeps the line).
+Ctrl+L gives `EditorEvent::ClearScreen`, for `terminal.clear_screen()`. With tasks drawn above
 the prompt, give the editor the last rows of the viewport (see
 [Several rows and a variable height](#several-rows-and-a-variable-height)). A pasted text goes
 in with `editor.paste(&text)`.
