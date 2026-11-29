@@ -67,6 +67,10 @@ break the API).
   cleared (`EditorConfig::interrupt_clears_line`, default true) and never recorded in the
   history; the session prints it above with `^C`.
 
+- `EditorConfig::tab_accepts_hint`: Tab accepts the next word of the hint, like Alt+F,
+  instead of the whole hint, so that a line recalled from the history can be taken word by
+  word; → still accepts all of it.
+
 ## [0.1.0] - 2026-11-28
 
 First release. The changes made before it, while nothing was published, are in the git history.
