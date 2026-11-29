@@ -71,7 +71,7 @@ From a clone of this repository, it runs with `cargo run -p quickstart`.
 | Document | For |
 |---|---|
 | [QUICKSTART.md](crates/tilefab/QUICKSTART.md) | a first program, explained step by step |
-| [GUIDE.md](crates/tilefab/GUIDE.md) | every feature, with examples: several rows, keyboard and threads, the prompt, logs from `tracing`, running in a pipe, fullscreen, tests, known limits |
+| [GUIDE.md](crates/tilefab/GUIDE.md) | every feature, with examples: several rows, keyboard and threads, the prompt, the prompt session with tokio, logs from `tracing`, running in a pipe, fullscreen, tests, known limits |
 | [crates/tilefab/README.md](crates/tilefab/README.md) | the crate page: features and Cargo features |
 | `cargo doc --open -p tilefab` | the API reference |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | the architecture, and how to build and check the project |

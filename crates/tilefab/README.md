@@ -72,6 +72,11 @@ explains each line.
 - **`LineWidget`**: a status row described by a short composition (`"N B0 I B0 P"`: name, bar,
   percentage), laid out again at every frame to fit the terminal width.
 - **`LineEditor`**: a readline-style prompt with history, hints and completion.
+- **`Session`** (feature `tokio`): the whole prompt program ready-made: a writer that any
+  thread or task uses to print above the prompt, without losing a line, and the user's input
+  as events to `await`; termination signals restore the terminal (feature `signals`).
+- **Safe output**: `Text::from_ansi` keeps the SGR colors of a text and removes every other
+  escape sequence, control character and bidi control.
 - Fullscreen mode too, a test backend, and no `unsafe` code.
 
 ## Compared to other crates
@@ -84,7 +89,9 @@ explains each line.
   widgets, and an inline viewport whose height follows the content at every frame.
 - **rustyline** and **reedline** are line readers: a call reads one line. tilefab's
   `LineEditor` is a widget, fed key by key by the application's own event loop, and drawn in
-  the same frame as the progress bars and the status rows.
+  the same frame as the progress bars and the status rows. For a program that only needs a
+  prompt with output printed above it from other tasks, `Session` gives that loop
+  ready-made, with awaitable events.
 
 tilefab fits a command-line program with live status below its output; for a fullscreen
 application with tables, lists and charts, ratatui is the better choice.
@@ -93,7 +100,8 @@ application with tables, lists and charts, ratatui is the better choice.
 
 - [Quickstart](https://github.com/tilefab/tilefab/blob/main/crates/tilefab/QUICKSTART.md): a first program, step by step.
 - [Guide](https://github.com/tilefab/tilefab/blob/main/crates/tilefab/GUIDE.md): every feature, with examples: several rows,
-  keyboard and threads, the prompt, logs from `tracing`, running in a pipe, tests.
+  keyboard and threads, the prompt, the prompt session with tokio, logs from `tracing`, running
+  in a pipe, tests.
 - The API reference, on docs.rs.
 - The repository's [`widget-demo`](https://github.com/tilefab/tilefab/blob/main/apps/widget-demo/README.md) application, a
   complete program built on tilefab.
@@ -104,7 +112,9 @@ application with tables, lists and charts, ratatui is the better choice.
 |---|---|---|
 | `widget` | on | `LineWidget` |
 | `input` | on | `LineEditor` |
-| `testing` | off | a test backend, for dev-dependencies |
+| `tokio` | off | `Session`, the prompt session (implies `input`; only `tokio::sync`, no runtime) |
+| `signals` | off | termination signals reported by the session (implies `tokio`) |
+| `testing` | off | a test backend and, with `tokio`, a simulated session, for dev-dependencies |
 
 `tilefab` re-exports crossterm as `tilefab::crossterm`: use it for key events rather than a
 separate dependency, so that both versions match. The `tilefab-*` crates are its internal

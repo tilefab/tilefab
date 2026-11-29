@@ -512,7 +512,9 @@ fn enable_paste() -> io::Result<()> {
 
 A program that does work while it waits for keys gathers everything in one channel, read by
 the loop that owns the terminal: the keys from a keyboard thread, the progress from workers,
-the log lines. Each frame then applies all the waiting events at once.
+the log lines. Each frame then applies all the waiting events at once. (A program whose
+viewport is only a prompt can let `Session` run this loop instead: see
+[A prompt session with tokio](#a-prompt-session-with-tokio).)
 
 ```rust,no_run
 use std::sync::mpsc::{self, Sender};
@@ -824,7 +826,9 @@ terminal: push key events, read the screen.
 
 The logs of a program, and of its dependencies, must go through the terminal too (see
 [How tilefab draws](#how-tilefab-draws)). With `tracing`, a writer sends each formatted event to
-a channel, and the UI loop prints what it receives:
+a channel, and the UI loop prints what it receives (with a `Session`, a `SessionWriter` is
+that writer already: `.with_writer(move || writer.clone())`, and `.with_ansi(true)` keeps the
+colors, through `Text::from_ansi`):
 
 ```rust,no_run
 use std::io::{self, Write};
@@ -911,7 +915,8 @@ fn run_plain() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 A terminal that does not answer the cursor position query (some minimal emulators) gives
-another error, which the same fallback can handle.
+another error, which the same fallback can handle. `Session::open` reports the redirected case
+as `Ok(None)` instead of an error.
 
 ## Fullscreen applications
 
@@ -989,6 +994,10 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
+A program built on `Session` is tested the same way, with the `tokio` feature too:
+`Session::open_simulated` runs the session on an emulated terminal (see
+[A prompt session with tokio](#a-prompt-session-with-tokio)).
+
 ## Features, dependencies and versions
 
 | Feature | Default | Adds |
@@ -1026,7 +1035,14 @@ the viewport before scrolling, for terminals that handle the rest poorly. Choose
   redraws: copies of the old viewport may remain above, and lines already printed may leave
   the screen.
 - **A viewport as tall as the screen.** There is no room for printed lines: they wait (at most
-  `MAX_PENDING_LINES`, the oldest are dropped beyond that) until the viewport shrinks.
+  `MAX_PENDING_LINES`, the oldest are dropped beyond that, and counted by `take_dropped_rows`)
+  until the viewport shrinks. `insert_rows` never drops any: the rows stay in the
+  application's queue.
+- **Escape sequences** in printed text never reach the terminal: a control character is drawn as
+  nothing, and `Text::from_ansi` keeps only SGR styling. Bidi controls are removed by
+  `from_ansi` only, not yet by the other paths (a `Line` built directly, the line editor).
+- **`clear_screen`** erases the visible rows: the lines printed there are kept in the history
+  by the terminals that save the screen before erasing (VTE), not by the others (xterm).
 - **Synchronized update** (mode 2026). Terminals that do not support it ignore it: a frame is
   then displayed as it arrives, still in a single write.
 - **Wrapped lines** keep the width they were printed at: widening the window does not unwrap
