@@ -818,7 +818,10 @@ instead of killing the process in raw mode: shut down as usual, `finish`, then e
 `signal.exit_code()` (143 for SIGTERM, 129 for SIGHUP). The session must then be opened inside a
 tokio runtime with its I/O driver (`enable_all`). A second SIGTERM, at least a second later,
 restores the terminal and exits at once (`SecondSignal::ForceExit`, the default), for an
-application stuck in its shutdown; `SecondSignal::Report` reports it instead.
+application stuck in its shutdown; `SecondSignal::Report` reports it instead. After `finish`, a
+signal ends the process at once with its exit code: a program that still runs (or hangs) after
+its session stays killable. The listener stops with the tokio runtime, and signals are then
+ignored: use `Runtime::shutdown_timeout` to bound that phase.
 
 **Testing.** With the `testing` feature, `SessionWriter::capture()` gives a writer and the
 lines it printed, and `Session::open_simulated(options, size)` runs a session on an emulated

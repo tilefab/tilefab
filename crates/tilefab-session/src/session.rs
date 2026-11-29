@@ -247,7 +247,9 @@ impl Session {
     /// queued, including what writers send meanwhile; then make new writes wait; print
     /// `message` (filtered by `Text::from_ansi`) above the viewport; clear the viewport and
     /// restore the terminal (the shell continues where the viewport was); let the waiting
-    /// writes through (see [`AfterClose`](crate::AfterClose)); stop the signal listener.
+    /// writes through (see [`AfterClose`](crate::AfterClose)). With the `signals` feature, a
+    /// termination signal received after that ends the process at once with its exit code
+    /// (the terminal is already restored): a program that hangs after `finish` stays killable.
     ///
     /// # Errors
     ///

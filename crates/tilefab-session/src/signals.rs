@@ -4,6 +4,14 @@
 //! mode, leaving the shell without echo. The session reports them as
 //! [`SessionEvent::Terminated`] instead; the application shuts down normally.
 //!
+//! After the session ([`Session::finish`](crate::Session::finish), or dropping it), the listener
+//! stays: a SIGTERM or SIGHUP then ends the process at once with
+//! [`Signal::exit_code`], since tokio never gives a signal back its default action. It stops
+//! with the tokio runtime, and signals are ignored from then on: a program that must stay
+//! killable while the runtime shuts down should use `Runtime::shutdown_timeout`. The listener
+//! is a task of that runtime: on a current-thread runtime whose thread the application
+//! blocks, it cannot run either.
+//!
 //! SIGINT keeps its default action: in raw mode Ctrl+C is a key
 //! ([`SessionEvent::Interrupted`]), so only an external `kill -INT` is concerned. SIGQUIT,
 //! SIGTSTP and SIGCONT are not handled either (Ctrl+\ and Ctrl+Z are keys in raw mode).
@@ -82,7 +90,10 @@ pub enum SecondSignal {
 pub(crate) enum Action {
     Report(Signal),
     Ignore,
+    /// Restore the terminal (for a bounded time), then exit with this code.
     ForceExit(i32),
+    /// The session is over, the terminal restored: exit with this code at once.
+    Exit(i32),
 }
 
 /// The rules of [`SecondSignal`], with the time given (testable without signals).
@@ -90,6 +101,8 @@ pub(crate) enum Action {
 pub(crate) struct Policy {
     second: SecondSignal,
     first: Option<(Signal, Instant)>,
+    /// The session has ended.
+    closed: bool,
 }
 
 impl Policy {
@@ -97,11 +110,20 @@ impl Policy {
         Self {
             second,
             first: None,
+            closed: false,
         }
+    }
+
+    /// The session has ended: every signal now ends the process with its own code.
+    pub fn close(&mut self) {
+        self.closed = true;
     }
 
     /// The action for `signal`, received at `now`.
     pub fn on_signal(&mut self, signal: Signal, now: Instant) -> Action {
+        if self.closed {
+            return Action::Exit(signal.exit_code());
+        }
         let Some((first, at)) = self.first else {
             self.first = Some((signal, now));
             return Action::Report(signal);
@@ -144,26 +166,28 @@ pub(crate) fn listen(
     let _context = runtime.enter();
     let mut source = Source::new()?;
     let mut policy = Policy::new(second);
-    let task = runtime.spawn(async move {
+    let shared = Arc::clone(shared);
+    // Not stopped with the session: once it is over, a signal ends the process (see
+    // `Session::finish`). It ends with the runtime.
+    drop(runtime.spawn(async move {
         while let Some(signal) = source.recv().await {
+            if shared
+                .signals_exit
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                policy.close();
+            }
             match policy.on_signal(signal, Instant::now()) {
                 Action::Report(signal) => {
-                    if events
-                        .send(Ok(SessionEvent::Terminated { signal }))
-                        .is_err()
-                    {
-                        return;
-                    }
+                    // Nobody to tell if the session is gone: the next signal exits.
+                    let _ = events.send(Ok(SessionEvent::Terminated { signal }));
                 }
                 Action::Ignore => {}
                 Action::ForceExit(code) => force_exit(code),
+                Action::Exit(code) => std::process::exit(code),
             }
         }
-    });
-    *shared
-        .signal_task
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(task.abort_handle());
+    }));
     Ok(())
 }
 
@@ -349,6 +373,32 @@ mod tests {
             let later = now + FORCE_EXIT_GRACE * 2;
             assert_eq!(policy.on_signal(signal, later), Action::Report(signal));
         }
+    }
+
+    #[test]
+    fn after_the_session_every_signal_exits_with_its_own_code() {
+        let now = Instant::now();
+        for second in [SecondSignal::ForceExit, SecondSignal::Report] {
+            let mut policy = Policy::new(second);
+            policy.on_signal(Signal::Terminate, now);
+            policy.close();
+            // No grace period, and SIGHUP too.
+            assert_eq!(
+                policy.on_signal(Signal::Hangup, now),
+                Action::Exit(Signal::Hangup.exit_code())
+            );
+            assert_eq!(
+                policy.on_signal(Signal::Terminate, now),
+                Action::Exit(Signal::Terminate.exit_code())
+            );
+        }
+        let mut policy = Policy::new(SecondSignal::ForceExit);
+        policy.close();
+        assert_eq!(
+            policy.on_signal(Signal::Terminate, now),
+            Action::Exit(Signal::Terminate.exit_code()),
+            "even as the first signal"
+        );
     }
 
     #[test]

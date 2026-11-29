@@ -100,9 +100,9 @@ pub(crate) struct Shared {
     /// A writer of `SessionWriter::capture`: lines go here instead of a terminal.
     #[cfg(any(test, feature = "testing"))]
     pub capture: Option<std::sync::mpsc::Sender<Line<'static>>>,
-    /// The signal listener, stopped at the end of the session.
+    /// The session is over: the signal listener now ends the process on any signal.
     #[cfg(feature = "signals")]
-    pub signal_task: Mutex<Option<tokio::task::AbortHandle>>,
+    pub signals_exit: AtomicBool,
 }
 
 impl Shared {
@@ -125,7 +125,7 @@ impl Shared {
             #[cfg(any(test, feature = "testing"))]
             capture: None,
             #[cfg(feature = "signals")]
-            signal_task: Mutex::new(None),
+            signals_exit: AtomicBool::new(false),
         }
     }
 
