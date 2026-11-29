@@ -580,3 +580,77 @@ fn ctrl_l_puts_the_prompt_on_the_top_row() {
     assert!(terminal.screen_lines()[1..].iter().all(String::is_empty));
     session.finish_blocking(None).unwrap();
 }
+
+#[test]
+fn status_rows_sit_between_the_output_and_the_prompt() {
+    use crate::StatusRow;
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let mut out = session.writer();
+    let rows = |names: &[&str]| -> Vec<StatusRow> {
+        names
+            .iter()
+            .map(|name| StatusRow::Line(Line::from(format!("[{name}]"))))
+            .collect()
+    };
+    session.set_status(rows(&["a", "b", "c"]));
+    for i in 0..30 {
+        writeln!(out, "out {i}").unwrap();
+    }
+    let bottom = |terminal: &SimulatedTerminal| -> Vec<String> {
+        let screen = terminal.screen_lines();
+        screen[screen.len() - 5..].to_vec()
+    };
+    wait_until("the status above the prompt", || {
+        bottom(&terminal) == ["out 29", "[a]", "[b]", "[c]", ">"]
+    });
+    // A task ends: its last line and the removal of its row in one frame, no blank row.
+    session.print_and_set_status("b finished", rows(&["a", "c"]));
+    wait_until("the row removed", || {
+        let screen = terminal.screen_lines();
+        screen[screen.len() - 4..] == ["b finished", "[a]", "[c]", ">"]
+    });
+    let screen = terminal.screen_lines();
+    assert!(
+        screen.iter().all(|line| !line.is_empty()),
+        "blank row: {screen:#?}"
+    );
+    session.finish_blocking(None).unwrap();
+}
+
+#[test]
+fn too_many_status_rows_are_summarized() {
+    use crate::StatusRow;
+    let (session, terminal) =
+        Session::open_simulated(SessionOptions::new("> "), Size::new(40, 10)).unwrap();
+    let rows: Vec<StatusRow> = (0..8)
+        .map(|i| StatusRow::Line(Line::from(format!("task {i}"))))
+        .collect();
+    session.set_status(rows);
+    // 10 rows: 5 for the viewport, 1 for the prompt: 3 tasks and `+5 more`.
+    // Nothing printed yet: the viewport is on the top rows.
+    wait_until("the summary", || {
+        let screen = terminal.screen_lines();
+        screen[..5] == ["task 0", "task 1", "task 2", "+5 more", ">"]
+    });
+    session.finish_blocking(None).unwrap();
+}
+
+#[cfg(feature = "widget")]
+#[test]
+fn a_line_widget_as_a_status_row() {
+    use tilefab_widget::{Entry, LineWidget};
+    let (session, terminal) =
+        Session::open_simulated(SessionOptions::new("> "), Size::new(30, 10)).unwrap();
+    let mut widget = LineWidget::builder("N B0 I10 B0 P")
+        .names([Entry::new("build")])
+        .barriers([Entry::new(" ")])
+        .build()
+        .unwrap();
+    widget.set_progress(50.0).unwrap();
+    session.set_status(vec![widget.into()]);
+    wait_until("the widget", || {
+        terminal.screen_lines()[0] == "build █████░░░░░  50%"
+    });
+    assert_eq!(terminal.screen_lines()[1], ">");
+    session.finish_blocking(None).unwrap();
+}

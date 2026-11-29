@@ -1,5 +1,7 @@
 //! [`SessionOptions`], [`AfterClose`] and [`SessionEvent`].
 
+use std::time::Duration;
+
 use tilefab_core::text::Line;
 use tilefab_input::{EditorConfig, History};
 use tilefab_term::ScrollMode;
@@ -36,6 +38,9 @@ pub struct SessionOptions {
     pub output_budget: usize,
     /// Scroll mode of the inline terminal (default [`ScrollMode::Screen`]).
     pub scroll_mode: ScrollMode,
+    /// Redraw period while status rows exist (default 100 ms), for rows that change on their
+    /// own (a time, a spinner); no periodic redraw without status rows.
+    pub status_tick: Duration,
     /// Where writes go once the session has closed (default [`AfterClose::Stderr`]).
     pub after_close: AfterClose,
     /// Report termination signals as [`SessionEvent::Terminated`] (default true).
@@ -58,6 +63,7 @@ impl SessionOptions {
             output_budget: DEFAULT_OUTPUT_BUDGET,
             scroll_mode: ScrollMode::default(),
             after_close: AfterClose::default(),
+            status_tick: Duration::from_millis(100),
             #[cfg(feature = "signals")]
             handle_signals: true,
             #[cfg(feature = "signals")]
@@ -97,6 +103,13 @@ impl SessionOptions {
     #[must_use]
     pub fn scroll_mode(mut self, mode: ScrollMode) -> Self {
         self.scroll_mode = mode;
+        self
+    }
+
+    /// Set [`status_tick`](Self::status_tick).
+    #[must_use]
+    pub fn status_tick(mut self, period: Duration) -> Self {
+        self.status_tick = period;
         self
     }
 

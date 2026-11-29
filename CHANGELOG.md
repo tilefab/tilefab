@@ -42,6 +42,11 @@ break the API).
   `EditorEvent::ClearScreen`, which the session turns into a clear of the screen;
   widget-demo too.
 
+- Status rows in a session: `Session::set_status` and `StatusRow` (`Line`, or `Widget` for a
+  `LineWidget` with the `widget` feature) between the output and the prompt, at most half the
+  screen (`+n more` beyond), redrawn every `SessionOptions::status_tick`;
+  `Session::print_and_set_status` prints a last line and changes the rows in one frame. The
+  `session` example's `task` command and a `status` scenario in `tools/check_session.py`.
 - `is_unsafe_format` and `is_forbidden` (`tilefab-core`): the characters tilefab never shows.
 
 ### Changed

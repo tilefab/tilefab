@@ -17,7 +17,7 @@ all-features = true
 [features]
 default = ["widget", "input"]
 # The one-line composed widget (`LineWidget`).
-widget = ["dep:tilefab-widget"]
+widget = ["dep:tilefab-widget", "tilefab-session?/widget"]
 # The prompt line editor (`LineEditor`).
 input = ["dep:tilefab-input"]
 # The prompt session (`Session`): a terminal owner thread, a cloneable writer and awaitable
@@ -46,7 +46,7 @@ tilefab-session = { workspace = true, optional = true }
 [dev-dependencies]
 stats_alloc.workspace = true
 # The runtime of the `session` example and of the session example of GUIDE.md.
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
 # The `tracing` example of GUIDE.md, compiled as a doctest.
 tracing.workspace = true
 tracing-subscriber.workspace = true

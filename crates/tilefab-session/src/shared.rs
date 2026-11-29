@@ -37,6 +37,11 @@ pub(crate) enum Item {
     History(String),
     ClearScreen,
     Prompt(Line<'static>),
+    /// New status rows, after `lines` (printed in the same frame).
+    Status {
+        rows: Vec<crate::status::StatusRow>,
+        lines: Vec<String>,
+    },
     /// The keyboard thread could not read: the session ends.
     InputError(io::Error),
     /// Run a function on the owner thread (tests).

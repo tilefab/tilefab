@@ -16,6 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::options::{SessionEvent, SessionOptions};
 use crate::owner::{Owner, Screen};
 use crate::shared::{Finish, Item, Shared, WriterState, broken_pipe, panicked};
+use crate::status::StatusRow;
 use crate::writer::SessionWriter;
 
 /// How long the keyboard thread waits for an event before checking whether it must stop,
@@ -162,6 +163,7 @@ impl Session {
             options.echo_submitted,
             events_tx.clone(),
         );
+        owner.status_tick = options.status_tick;
         if keyboard {
             let shared = Arc::clone(&shared);
             owner.keyboard = Some(
@@ -247,6 +249,35 @@ impl Session {
     /// kept.
     pub fn clear_screen(&self) {
         self.shared.push(Item::ClearScreen);
+    }
+
+    /// Replace the status rows drawn between the output and the prompt (none by default),
+    /// from the next frame on, in order with the output written before this call. At least
+    /// half the screen stays for the output: rows beyond that are summarized on a last
+    /// `+n more` row.
+    ///
+    /// While there are status rows, the session also redraws every
+    /// [`status_tick`](SessionOptions::status_tick).
+    pub fn set_status(&self, rows: Vec<StatusRow>) {
+        self.shared.push(Item::Status {
+            rows,
+            lines: Vec::new(),
+        });
+    }
+
+    /// Print `text` (its lines, filtered like a [`SessionWriter`]'s) then replace the status
+    /// rows, in the same frame: the printed lines fill the rows the status area gives back, so
+    /// a finished task prints its last line and leaves the status area at once, without a
+    /// blank row. A write followed by [`set_status`](Self::set_status) may be drawn in two
+    /// frames.
+    pub fn print_and_set_status(&self, text: &str, rows: Vec<StatusRow>) {
+        let lines = text
+            .strip_suffix('\n')
+            .unwrap_or(text)
+            .split('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+            .collect();
+        self.shared.push(Item::Status { rows, lines });
     }
 
     /// Replace the prompt from the next frame on.

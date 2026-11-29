@@ -11,6 +11,8 @@ repository.workspace = true
 # Termination signals (SIGTERM and SIGHUP; console close, logoff and shutdown on Windows)
 # reported as `SessionEvent::Terminated`: a task of the current tokio runtime listens to them.
 signals = ["tokio/signal", "tokio/rt"]
+# `StatusRow::Widget`: line widgets in the status area.
+widget = ["dep:tilefab-widget"]
 # `SessionWriter::capture` and `Session::open_simulated`: the session without a terminal,
 # for tests. Enable it in dev-dependencies only.
 testing = ["tilefab-term/testing"]
@@ -20,6 +22,7 @@ crossterm.workspace = true
 tilefab-core.workspace = true
 tilefab-input.workspace = true
 tilefab-term.workspace = true
+tilefab-widget = { workspace = true, optional = true }
 # Only `tokio::sync` (the event channel and the shutdown confirmation): the session spawns
 # no task and needs no runtime, except for the `signals` feature.
 tokio = { workspace = true, features = ["sync"] }

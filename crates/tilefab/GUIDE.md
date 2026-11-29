@@ -819,6 +819,37 @@ fn main() -> io::Result<()> {
 # fn main() {}
 ```
 
+**Status rows.** `session.set_status(rows)` draws live rows between the output and the
+prompt: `StatusRow::Line` for a line of text, `StatusRow::Widget` for a `LineWidget` (with the
+`widget` feature), redrawn every `status_tick` (100 ms) while there are some. At least half the
+screen stays for the output; extra rows are summarized as `+n more`. When a task ends,
+`print_and_set_status(last_line, rows)` prints its last line and removes its row in the same
+frame, so no blank row appears:
+
+```rust
+# #[cfg(feature = "tokio")]
+# mod example {
+use tilefab::{Entry, LineWidget, Session, StatusRow};
+
+/// Show the progress of a download, then its result.
+fn download_progress(session: &Session, percent: f64) {
+    let widget = LineWidget::builder("N B0 I B0 P")
+        .names([Entry::new("download")])
+        .barriers([Entry::new(" ")])
+        .build();
+    if let Ok(mut widget) = widget {
+        let _ = widget.set_progress(percent);
+        session.set_status(vec![StatusRow::Widget(widget)]);
+    }
+}
+
+fn download_done(session: &Session) {
+    session.print_and_set_status("download: 12 files", Vec::new());
+}
+# }
+# fn main() {}
+```
+
 **Termination signals.** With the `signals` feature, SIGTERM and SIGHUP (on Windows, closing
 the console, logging off, shutting down) arrive as `SessionEvent::Terminated { signal }`
 instead of killing the process in raw mode: shut down as usual, `finish`, then exit with

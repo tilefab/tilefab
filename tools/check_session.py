@@ -9,6 +9,8 @@ Scenarios:
     reported as `Resized { cols: 120, rows: 36 }`; Ctrl+C on a line is reported as
     `Interrupted`, the line stays above with `^C` and the prompt is empty again;
     `quit` finishes the session, prints its message and restores cooked mode;
+  * `status`: two tasks drawn as status rows (line widgets) above the prompt; each prints its
+    last line and leaves the status area in one frame, without a blank row;
   * `signals` (Unix): SIGTERM gives `Terminated`, the program finishes normally and exits
     with 143; a second SIGTERM 1.5 s later, during a deliberately slow shutdown, exits with
     143 within 1 s, cooked mode restored; two SIGTERM sent together do not force the exit;
@@ -103,6 +105,35 @@ def scenario_session(rows: int, cols: int, prefill: int) -> list:
     return check.failures
 
 
+def scenario_status(rows: int, cols: int, prefill: int) -> list:
+    """Two tasks shown as status rows above the prompt while output scrolls above them; each
+    one prints its last line and leaves the status area in the same frame: no blank row."""
+    check = Check()
+    term = launch(rows, cols, prefill, ["--quiet"])
+    term.send("task alpha\r")
+    term.send("task beta\r")
+    term.run_for(0.8)
+    lines = term.screen_lines()
+    p = max(i for i, line in enumerate(lines) if line.startswith(">"))
+    status = lines[p - 2 : p]
+    check.ok(
+        any(line.startswith("alpha") for line in status) and any(line.startswith("beta") for line in status),
+        "no status rows above the prompt: %r" % lines[max(0, p - 4) : p + 1],
+    )
+    check.ok(any("%" in line for line in status), "no progress in the status rows: %r" % status)
+    check.ok(term.wait_for("task beta done", timeout=6.0), "the tasks did not end")
+    term.wait_idle(0.5)
+    lines = term.screen_lines()
+    p = max(i for i, line in enumerate(lines) if line.startswith(">"))
+    check.ok(p == rows - 1, "prompt on row %d after the tasks, expected %d" % (p, rows - 1))
+    check.ok(lines[p - 1].startswith("task ") and lines[p - 1].endswith(" done"), "blank or stale row above the prompt: %r" % lines[p - 3 : p + 1])
+    check.ok("task alpha done" in term.all_text(), "the first task's last line is missing")
+    term.send("quit\r")
+    check.ok(term.wait_exit(5.0) == 0, "the program did not quit")
+    term.close()
+    return check.failures
+
+
 def scenario_signals(rows: int, cols: int, prefill: int) -> list:
     check = Check()
     quiet = ["--quiet"]
@@ -191,7 +222,7 @@ def main() -> int:
         print("%s not found: run `cargo build -p tilefab --example session --features signals`" % BIN, file=sys.stderr)
         return 2
     total = 0
-    for name, fn in [("session", scenario_session), ("signals", scenario_signals)]:
+    for name, fn in [("session", scenario_session), ("status", scenario_status), ("signals", scenario_signals)]:
         print("  %s (%dx%d, prefill=%d)" % (name, args.rows, args.cols, args.prefill))
         failures = fn(args.rows, args.cols, args.prefill)
         total += len(failures)

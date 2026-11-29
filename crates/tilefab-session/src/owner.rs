@@ -8,7 +8,8 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use tilefab_core::layout::Size;
+use tilefab_core::convert::saturating_u16;
+use tilefab_core::layout::{Rect, Size};
 use tilefab_core::text::{Line, Span};
 use tilefab_core::wrap::wrap_lines;
 use tilefab_input::{EditorEvent, LineEditor};
@@ -17,6 +18,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::options::SessionEvent;
 use crate::shared::{Finish, Item, Shared, WriterState, copy_error, panicked};
+use crate::status::{self, StatusRow};
 
 /// The terminal the owner thread draws on: the real one, or a simulated one (tests).
 pub(crate) trait Screen: Send + 'static {
@@ -61,6 +63,9 @@ pub(crate) struct Owner<S: Screen> {
     /// Copies of the rows handed to the terminal and not yet written by a `draw` (those still
     /// pending in it), oldest first: undrawn output if the session fails.
     in_flight: VecDeque<Line<'static>>,
+    /// The status rows, drawn between the output and the prompt.
+    status: Vec<StatusRow>,
+    pub status_tick: std::time::Duration,
     /// The first error of the session, reported by `next_event` and `finish`.
     error: Option<io::Error>,
 }
@@ -84,6 +89,8 @@ impl<S: Screen> Owner<S> {
             keyboard: None,
             entries: VecDeque::new(),
             in_flight: VecDeque::new(),
+            status: Vec::new(),
+            status_tick: std::time::Duration::from_millis(100),
             error: None,
         }
     }
@@ -120,14 +127,28 @@ impl<S: Screen> Owner<S> {
     }
 
     /// Wait for items or for `finish`, and take them all.
+    /// Wait for items or for `finish`, and take them all. With status rows, also return
+    /// after `status_tick`, so that the next frame redraws them.
     fn wait(&self) -> (Vec<Item>, Option<Finish>) {
         let mut state = self.shared.lock();
         while state.items.is_empty() && state.finish.is_none() {
-            state = self
-                .shared
-                .owner_wake
-                .wait(state)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if self.status.is_empty() {
+                state = self
+                    .shared
+                    .owner_wake
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+            } else {
+                let (guard, timeout) = self
+                    .shared
+                    .owner_wake
+                    .wait_timeout(state, self.status_tick)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state = guard;
+                if timeout.timed_out() {
+                    break;
+                }
+            }
         }
         (state.items.drain(..).collect(), state.finish.take())
     }
@@ -164,6 +185,12 @@ impl<S: Screen> Owner<S> {
                     source: Vec::new(),
                 }),
                 Item::Prompt(prompt) => self.prompt = prompt,
+                Item::Status { rows, lines } => {
+                    if !lines.is_empty() {
+                        self.queue_lines(&lines, 0);
+                    }
+                    self.status = rows;
+                }
                 Item::InputError(error) => self.fail(error),
                 #[cfg(test)]
                 Item::Run(function) => function(),
@@ -249,7 +276,9 @@ impl<S: Screen> Owner<S> {
             let height = if finishing {
                 1
             } else {
-                self.editor.extra_rows(width).saturating_add(1)
+                let editor = self.editor.extra_rows(width).saturating_add(1);
+                let screen_rows = self.shared.size().height;
+                editor.saturating_add(status::height(self.status.len(), screen_rows, editor))
             };
             let terminal = self.screen.terminal();
             terminal.set_height(height);
@@ -309,10 +338,30 @@ impl<S: Screen> Owner<S> {
     }
 
     fn draw(&mut self) -> io::Result<()> {
-        let (editor, prompt) = (&mut self.editor, &self.prompt);
+        let (editor, prompt, rows) = (&mut self.editor, &self.prompt, &self.status);
+        let screen_rows = self.shared.size().height;
         self.screen.terminal().draw(|frame| {
             let area = frame.area();
-            if let Some(cursor) = editor.render(area, frame.buffer_mut(), prompt) {
+            // The status rows first, the rows the prompt needs below them.
+            let editor_rows = editor.extra_rows(area.width).saturating_add(1);
+            let used = area.height.saturating_sub(editor_rows).min(status::height(
+                rows.len(),
+                screen_rows,
+                editor_rows,
+            ));
+            let (shown, hidden) = status::layout(rows.len(), screen_rows, editor_rows);
+            let buf = frame.buffer_mut();
+            for (i, row) in rows.iter().take(shown.min(usize::from(used))).enumerate() {
+                let y = area.y + saturating_u16(i);
+                row.render(Rect::new(area.x, y, area.width, 1), buf);
+            }
+            if hidden > 0 && usize::from(used) > shown {
+                let y = area.y + saturating_u16(shown);
+                Line::from(format!("+{hidden} more"))
+                    .render_to(Rect::new(area.x, y, area.width, 1), buf);
+            }
+            let prompt_area = Rect::new(area.x, area.y + used, area.width, area.height - used);
+            if let Some(cursor) = editor.render(prompt_area, frame.buffer_mut(), prompt) {
                 frame.set_cursor_position(cursor);
             }
         })
