@@ -736,29 +736,15 @@ impl<W: Write> Terminal<W> {
         // panic report, and keeps every pending line. The frame is rendered where the
         // viewport will be once the lines are applied.
         let rows: &[Cell] = if taken { &self.pending } else { &[] };
-        let frame_area = match clear_before {
-            // The rows queued before the clear are written, then the viewport (as tall as
-            // they left it) goes to the top row, and the frame comes after the others.
-            Some(before_cells) => {
-                let height = if before_cells > 0 {
-                    new_height
-                } else {
-                    area.height
-                };
-                final_area(
-                    screen,
-                    Rect::new(0, 0, screen.width, height),
-                    chunk_lines(&rows[before_cells..], chunk_cells, row_width),
-                    new_height,
-                )
-            }
-            None => final_area(
-                screen,
-                area,
-                chunk_lines(rows, chunk_cells, row_width),
-                new_height,
-            ),
-        };
+        let frame_area = frame_area(
+            screen,
+            area,
+            rows,
+            clear_before,
+            chunk_cells,
+            row_width,
+            new_height,
+        );
         let mut replaced = false;
         let frame = match frame_area {
             Some(frame_area) => {
@@ -1292,6 +1278,43 @@ fn final_area(
         if last {
             return Some(Rect::new(0, top, screen.width, new_height));
         }
+    }
+}
+
+/// The area the frame of `draw_inline` is rendered at: [`final_area`] after the commit of
+/// `rows` from `area`, or, with a clear of the screen (`clear_before`: the cells of the rows
+/// queued before it), after those rows, the erase, then the other rows from the top row.
+fn frame_area(
+    screen: Size,
+    area: Rect,
+    rows: &[Cell],
+    clear_before: Option<usize>,
+    chunk_cells: usize,
+    row_width: usize,
+    new_height: u16,
+) -> Option<Rect> {
+    match clear_before {
+        // The rows queued before the clear are written, then the viewport (as tall as they
+        // left it) goes to the top row, and the frame comes after the others.
+        Some(before_cells) => {
+            let height = if before_cells > 0 {
+                new_height
+            } else {
+                area.height
+            };
+            final_area(
+                screen,
+                Rect::new(0, 0, screen.width, height),
+                chunk_lines(&rows[before_cells..], chunk_cells, row_width),
+                new_height,
+            )
+        }
+        None => final_area(
+            screen,
+            area,
+            chunk_lines(rows, chunk_cells, row_width),
+            new_height,
+        ),
     }
 }
 
