@@ -1210,3 +1210,41 @@ proptest! {
         prop_assert_eq!(e.value(), initial);
     }
 }
+
+#[test]
+fn without_auto_history_the_application_records_the_lines() {
+    let mut e = LineEditor::new(EditorConfig::default().auto_history(false));
+    type_text(&mut e, "status");
+    assert_eq!(
+        e.execute(Command::Submit),
+        EditorEvent::Submit("status".into())
+    );
+    assert!(e.history().is_empty());
+    let area = Rect::new(0, 0, 20, 1);
+    let mut buf = Buffer::empty(area);
+    type_text(&mut e, "st");
+    let _ = e.render(area, &mut buf, &Line::from("> "));
+    assert_eq!(buf.lines()[0].trim_end(), "> st");
+    assert!(e.add_history("status"));
+    assert!(!e.add_history("   "), "filtered as History::add");
+    let _ = e.render(area, &mut buf, &Line::from("> "));
+    assert_eq!(
+        buf.lines()[0].trim_end(),
+        "> status",
+        "the new hint is drawn"
+    );
+    assert_eq!(e.history().len(), 1);
+}
+
+#[test]
+fn add_history_appends_to_the_history_file() {
+    let dir = crate::test_dir::TempDir::new("editor-add");
+    let path = dir.0.join("history");
+    let (history, error) = History::with_file(&path, 10);
+    assert!(error.is_none());
+    let mut e = LineEditor::new(EditorConfig::default().auto_history(false)).with_history(history);
+    type_text(&mut e, "ls");
+    let _ = e.execute(Command::Submit);
+    assert!(e.add_history("ls -l"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "ls -l\n");
+}

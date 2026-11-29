@@ -595,6 +595,31 @@ fn editor_with_history(path: &Path) -> (LineEditor, Option<io::Error>) {
 }
 ```
 
+**Recording only some lines.** By default every submitted line is recorded (except one that
+starts with a space). An application that records a line only once it has checked it turns
+`auto_history` off and calls `editor.add_history(line)` itself: the line also goes to the
+history file, and the hints follow at the next draw.
+
+```rust
+use tilefab::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use tilefab::{EditorConfig, EditorEvent, LineEditor};
+
+fn main() {
+    let mut editor = LineEditor::new(EditorConfig::default().auto_history(false));
+    for c in "bogus".chars() {
+        editor.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    if let EditorEvent::Submit(line) = editor.handle_key(enter) {
+        let known = ["help", "quit"].contains(&line.trim());
+        if known {
+            editor.add_history(line.trim());
+        }
+    }
+    assert!(editor.history().is_empty()); // "bogus" is not a command
+}
+```
+
 **Completion.** A `Completer` proposes candidates for the text before the cursor. Tab inserts
 the common part; a second Tab opens a menu below the prompt.
 
