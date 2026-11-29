@@ -7,6 +7,11 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `graphemes(text)` and `Grapheme` (`tilefab-core`): the grapheme clusters of a text with
+  their byte offsets and widths, segmented exactly as `Buffer::set_string` and `wrap` do.
+
 ## [0.1.0] - 2026-11-28
 
 First release. The changes made before it, while nothing was published, are in the git history.

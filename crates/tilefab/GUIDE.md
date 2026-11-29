@@ -364,6 +364,35 @@ it like any other widget, and `Layout` gives each widget its own area. A widget 
 depends on state kept by the caller between frames (a selection, a scroll offset) implements
 `StatefulWidget` instead, drawn with `frame.render_stateful_widget(widget, area, &mut state)`.
 
+### Measuring text
+
+Measure text with tilefab's own rules, so that what a widget lays out is what the buffer draws:
+`str_width` gives the columns of a string, and `graphemes` splits it into the clusters the
+buffer places in cells, each with its byte offset and its width (a wide character counts 2, a
+combining accent belongs to its letter, a control character counts 0).
+
+```rust
+use tilefab::{graphemes, str_width};
+
+/// The longest prefix of `text` that fits in `width` columns, never half a character.
+fn fit(text: &str, width: usize) -> &str {
+    let mut used = 0;
+    for grapheme in graphemes(text) {
+        if used + grapheme.width > width {
+            return &text[..grapheme.start];
+        }
+        used += grapheme.width;
+    }
+    text
+}
+
+fn main() {
+    assert_eq!(fit("日本語", 5), "日本");
+    assert_eq!(fit("cafe\u{301}!", 4), "cafe\u{301}");
+    assert_eq!(str_width("日本"), 4);
+}
+```
+
 ## Keyboard input
 
 For a loop that draws between key presses, `poll_key(timeout)` waits at most `timeout` for a
