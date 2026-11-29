@@ -25,11 +25,11 @@ impl Text<'static> {
     /// [`Text::raw`]. Every other control character and every other escape sequence (a CSI
     /// other than SGR, OSC, DCS, APC, PM, SOS, C1 controls, a lone ESC) is removed, together
     /// with its payload; so are the bidi controls (`U+202A`–`U+202E`, `U+2066`–`U+2069`,
-    /// `U+200E`, `U+200F`, `U+061C`): see [`is_forbidden`](crate::is_forbidden). A
+    /// `U+200E`, `U+200F`, `U+061C`): see [`is_forbidden`]. A
     /// sequence cut by the end of the input is dropped; a line break ends any sequence, so an
     /// unterminated one cannot swallow the next lines. It never fails.
     ///
-    /// The result therefore holds no character for which [`is_forbidden`](crate::is_forbidden)
+    /// The result therefore holds no character for which [`is_forbidden`]
     /// is true (no control character, no ESC, no bidi control): hostile input cannot reach the
     /// terminal through it.
     ///
