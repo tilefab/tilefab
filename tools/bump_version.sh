@@ -7,9 +7,9 @@
 #
 # The first form creates a `release-X.Y.Z` branch, where it bumps the version shared by every
 # crate (root Cargo.toml, `[workspace.package]` and `[workspace.dependencies]`, and Cargo.lock),
-# turns the `[Unreleased]` section of CHANGELOG.md into `[X.Y.Z] - date` (with its comparison
-# link), updates the `tilefab = "X.Y"` snippets of the documentation, runs tools/ci.sh, and
-# commits. It neither pushes nor opens the pull request: the next commands are printed.
+# updates fuzz/Cargo.lock, turns the `[Unreleased]` section of CHANGELOG.md into
+# `[X.Y.Z] - date` (with its comparison link), updates the `tilefab = "X.Y"` snippets of the
+# documentation, runs tools/ci.sh, and commits. It neither pushes nor opens the pull request: the next commands are printed.
 # `--tag` creates the annotated `vX.Y.Z` tag on the merged release commit and pushes it.
 # Publishing on crates.io stays a separate step (`cargo publish --workspace`).
 #
@@ -124,10 +124,19 @@ prepare_release() {
     git switch --quiet -c "$branch"
     trap 'echo "error: release $new not prepared. To start over: git restore . && git switch main && git branch -D $branch" >&2' ERR
 
-    # `-qq`: errors only. Its warnings do not apply here: the branch is not pushed yet, and the
-    # replacements run on the uncommitted bump.
-    cargo release version "$new" --execute --no-confirm -qq
-    cargo release replace --execute --no-confirm -qq
+    # Its warnings are expected here: the branch is not pushed yet (`push target … doesn't
+    # exist`), and the replacements run on the uncommitted bump (`uncommitted changes`).
+    cargo release version "$new" --execute --no-confirm
+    cargo release replace --execute --no-confirm
+    # The fuzz crate (fuzz/, outside the workspace) has its own Cargo.lock, which records the
+    # versions of the workspace crates it depends on: update them, and nothing else.
+    local fuzz_deps=() crate
+    for crate in $(sed -n 's/^name = "\(tilefab[a-z-]*\)"$/\1/p' fuzz/Cargo.lock); do
+        [[ "$crate" != "tilefab-fuzz" ]] && fuzz_deps+=(-p "$crate")
+    done
+    if ((${#fuzz_deps[@]})); then
+        cargo update --offline --manifest-path fuzz/Cargo.toml "${fuzz_deps[@]}"
+    fi
 
     # The dependency snippets of the documentation (`tilefab = "X.Y"`, and the same with
     # `{ version = … }`) name the major and minor versions: update them when those change.
