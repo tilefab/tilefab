@@ -44,6 +44,9 @@ struct Entry {
     rows: VecDeque<Line<'static>>,
     bytes: usize,
     clear: bool,
+    /// The lines before wrapping, kept until the first row is handed over: what goes to the
+    /// after-close destination if the session fails first.
+    source: Vec<Line<'static>>,
 }
 
 pub(crate) struct Owner<S: Screen> {
@@ -55,6 +58,9 @@ pub(crate) struct Owner<S: Screen> {
     pub events: mpsc::UnboundedSender<io::Result<SessionEvent>>,
     pub keyboard: Option<JoinHandle<()>>,
     entries: VecDeque<Entry>,
+    /// Copies of the rows handed to the terminal and not yet written by a `draw` (those still
+    /// pending in it), oldest first: undrawn output if the session fails.
+    in_flight: VecDeque<Line<'static>>,
     /// The first error of the session, reported by `next_event` and `finish`.
     error: Option<io::Error>,
 }
@@ -77,6 +83,7 @@ impl<S: Screen> Owner<S> {
             events,
             keyboard: None,
             entries: VecDeque::new(),
+            in_flight: VecDeque::new(),
             error: None,
         }
     }
@@ -102,11 +109,12 @@ impl<S: Screen> Owner<S> {
             let (items, finish) = self.wait();
             self.apply(items, true);
             self.flush_output(false);
-            if self.error.is_some() {
-                return None;
-            }
+            // `finish` was taken from the queue: its message is kept even after a failure.
             if let Some(finish) = finish {
                 return finish.message;
+            }
+            if self.error.is_some() {
+                return None;
             }
         }
     }
@@ -153,6 +161,7 @@ impl<S: Screen> Owner<S> {
                     rows: VecDeque::new(),
                     bytes: 0,
                     clear: true,
+                    source: Vec::new(),
                 }),
                 Item::Prompt(prompt) => self.prompt = prompt,
                 Item::InputError(error) => self.fail(error),
@@ -202,14 +211,15 @@ impl<S: Screen> Owner<S> {
         // Without columns, nothing can be wrapped: the lines wait as they are, and
         // `insert_rows` wraps them once the screen has columns again.
         let rows = if width == 0 {
-            lines.into()
+            lines.clone().into()
         } else {
-            wrap_lines(lines, width).into()
+            wrap_lines(lines.iter().cloned(), width).into()
         };
         self.entries.push_back(Entry {
             rows,
             bytes,
             clear: false,
+            source: lines,
         });
     }
 
@@ -232,6 +242,10 @@ impl<S: Screen> Owner<S> {
                 self.fail(error);
                 return;
             }
+            // Written, except those the terminal still keeps pending (no room on screen).
+            let pending = self.screen.terminal().pending_rows();
+            let written = self.in_flight.len().saturating_sub(pending);
+            self.in_flight.drain(..written);
             let progress = self.screen.terminal().pending_room() > room;
             if self.entries.is_empty() || !progress {
                 return;
@@ -246,7 +260,25 @@ impl<S: Screen> Owner<S> {
         while let Some(entry) = self.entries.front_mut() {
             let terminal = self.screen.terminal();
             if !entry.rows.is_empty() {
-                terminal.insert_rows(&mut entry.rows);
+                // The rows that fit, copied for `in_flight`; `insert_rows` gives back (wrapped
+                // again) those that turn out wider than the screen.
+                let fit = terminal.pending_room().min(entry.rows.len());
+                let mut batch: VecDeque<Line<'static>> = entry.rows.drain(..fit).collect();
+                let snapshot: Vec<Line<'static>> = batch.iter().cloned().collect();
+                let moved = terminal.insert_rows(&mut batch);
+                if moved > 0 {
+                    // Partly handed over: only its remaining rows are still in `entries`.
+                    entry.source.clear();
+                    if moved == snapshot.len() {
+                        self.in_flight.extend(snapshot);
+                    } else {
+                        // Wrapped again: the rows moved are the first pieces of `snapshot`.
+                        self.in_flight.extend(snapshot.into_iter().take(moved));
+                    }
+                }
+                while let Some(row) = batch.pop_back() {
+                    entry.rows.push_front(row);
+                }
                 if !entry.rows.is_empty() {
                     break;
                 }
@@ -268,6 +300,22 @@ impl<S: Screen> Owner<S> {
                 frame.set_cursor_position(cursor);
             }
         })
+    }
+
+    /// The output not drawn: the rows of the failed frame (some may have reached the screen:
+    /// shown twice rather than lost), then what waits in `entries` (the original lines of
+    /// an entry not started, the remaining rows of one partly handed over).
+    fn take_undrawn(&mut self) -> Vec<Line<'static>> {
+        let mut undrawn: Vec<Line<'static>> = self.in_flight.drain(..).collect();
+        for entry in self.entries.drain(..) {
+            if entry.source.is_empty() {
+                undrawn.extend(entry.rows);
+            } else {
+                undrawn.extend(entry.source);
+            }
+            self.shared.release(entry.bytes);
+        }
+        undrawn
     }
 
     /// Record the first error of the session and report it once through `next_event`.
@@ -300,6 +348,9 @@ impl<S: Screen> Owner<S> {
         // never stops would keep the drain going: after `DRAIN_TIME`, the writers wait, and
         // what they had queued is still printed.
         let deadline = std::time::Instant::now() + DRAIN_TIME;
+        // After a failure, the output that never reached the screen: kept, in order, for the
+        // after-close destination (writer rule 4).
+        let mut queued_lines = Vec::new();
         loop {
             let (items, closing) = {
                 let mut state = self.shared.lock();
@@ -314,6 +365,13 @@ impl<S: Screen> Owner<S> {
             if self.error.is_none() {
                 self.apply(items, false);
                 self.flush_output(true);
+            } else {
+                for item in items {
+                    if let Item::Output { lines, bytes } = item {
+                        queued_lines.extend(lines.iter().map(|line| Line::from_ansi(line)));
+                        self.shared.release(bytes);
+                    }
+                }
             }
             if closing {
                 // Writers waiting for room may still be blocked: let them see `Closing`.
@@ -329,13 +387,35 @@ impl<S: Screen> Owner<S> {
             }
             self.flush_output(true);
         }
-        // Output that found no room (a screen of one row) is printed by the restoration.
-        let released = self.hand_over();
-        self.shared.release(released);
+        let undrawn = if self.error.is_none() {
+            // Output that found no room (a screen of one row) is printed by the restoration.
+            let released = self.hand_over();
+            self.shared.release(released);
+            Vec::new()
+        } else {
+            let mut undrawn = self.take_undrawn();
+            undrawn.append(&mut queued_lines);
+            undrawn
+        };
         // 5. Clear the viewport, restore the terminal, then let the writers through.
         let screen = self.screen;
         let finished = catch(|| screen.finish());
-        self.shared.set_writers(WriterState::Closed);
+        // A `finish` called after the failure: its message goes with the undrawn output.
+        let late_message = {
+            let mut state = self.shared.lock();
+            state.writers = WriterState::Closed;
+            state.finish.take().and_then(|finish| finish.message)
+        };
+        self.shared.writers_wake.notify_all();
+        if self.error.is_some() {
+            let mut undrawn = undrawn;
+            if let Some(message) = message.map(str::to_string).or(late_message) {
+                undrawn.extend(tilefab_core::text::Text::from_ansi(&message).lines);
+            }
+            if !undrawn.is_empty() {
+                let _ = self.shared.write_lines_after_close(&undrawn);
+            }
+        }
         let late = std::mem::take(&mut self.shared.lock().late);
         if !late.is_empty() {
             let _ = self.shared.write_after_close(&late);

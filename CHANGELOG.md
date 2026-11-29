@@ -31,6 +31,9 @@ break the API).
   Feature `signals`: SIGTERM and SIGHUP as `SessionEvent::Terminated`, with a forced exit on a
   later SIGTERM (`SecondSignal`). Feature `testing`: `SessionWriter::capture` and
   `Session::open_simulated`. A `session` example and `tools/check_session.py`.
+- `Session`: after a failure, the output not yet drawn and the `finish` message go to the
+  after-close destination (stderr by default) instead of being dropped.
+  `SimulatedTerminal::fail_writes` makes every write fail, for tests of that case.
 
 ## [0.1.0] - 2026-11-28
 

@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::options::{SessionEvent, SessionOptions};
 use crate::owner::{Owner, Screen};
-use crate::shared::{Finish, Item, Shared, broken_pipe, panicked};
+use crate::shared::{Finish, Item, Shared, WriterState, broken_pipe, panicked};
 use crate::writer::SessionWriter;
 
 /// How long the keyboard thread waits for an event before checking whether it must stop,
@@ -278,6 +278,14 @@ impl Session {
 
     fn request_finish(&self, message: Option<&str>) {
         let mut state = self.shared.lock();
+        if state.writers == WriterState::Closed {
+            // The session already ended (it failed): the message goes where late output goes.
+            drop(state);
+            if let Some(message) = message {
+                let _ = self.shared.write_after_close(&[message.to_string()]);
+            }
+            return;
+        }
         if state.finish.is_none() {
             state.finish = Some(Finish {
                 message: message.map(str::to_string),

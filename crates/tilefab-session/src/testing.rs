@@ -4,7 +4,7 @@
 //! [`SessionWriter::capture`]: crate::SessionWriter::capture
 
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -47,16 +47,26 @@ impl Iterator for CapturedLines {
     }
 }
 
+/// Modes of [`SimWriter::fail`].
+const WORK: u8 = 0;
+const FAIL_ONCE: u8 = 1;
+const FAIL_ALWAYS: u8 = 2;
+
 /// The stream of a simulated terminal: fed to the emulator, or failing once on request.
 struct SimWriter {
     sim: Arc<Mutex<Sim>>,
-    fail: Arc<AtomicBool>,
+    fail: Arc<AtomicU8>,
 }
 
 impl Write for SimWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.fail.swap(false, Ordering::SeqCst) {
-            return Err(io::Error::other("injected write error"));
+        match self.fail.load(Ordering::SeqCst) {
+            FAIL_ONCE => {
+                self.fail.store(WORK, Ordering::SeqCst);
+                return Err(io::Error::other("injected write error"));
+            }
+            FAIL_ALWAYS => return Err(io::Error::other("injected write error")),
+            _ => {}
         }
         lock(&self.sim).feed(buf);
         Ok(buf.len())
@@ -94,7 +104,7 @@ impl Screen for SimScreen {
 pub struct SimulatedTerminal {
     shared: Arc<Shared>,
     sim: Arc<Mutex<Sim>>,
-    fail: Arc<AtomicBool>,
+    fail: Arc<AtomicU8>,
 }
 
 impl std::fmt::Debug for SimulatedTerminal {
@@ -142,7 +152,13 @@ impl SimulatedTerminal {
     pub fn fail_next_write(&self) {
         // The frame cut by the error leaves an unbalanced synchronized update.
         lock(&self.sim).lenient = true;
-        self.fail.store(true, Ordering::SeqCst);
+        self.fail.store(FAIL_ONCE, Ordering::SeqCst);
+    }
+
+    /// Make every write to the terminal fail from now on, as a terminal that is gone for good.
+    pub fn fail_writes(&self) {
+        lock(&self.sim).lenient = true;
+        self.fail.store(FAIL_ALWAYS, Ordering::SeqCst);
     }
 }
 
@@ -171,7 +187,7 @@ impl Session {
         size: Size,
     ) -> io::Result<(Session, SimulatedTerminal)> {
         let sim = Arc::new(Mutex::new(Sim::new(size.width, size.height)));
-        let fail = Arc::new(AtomicBool::new(false));
+        let fail = Arc::new(AtomicU8::new(WORK));
         let writer = SimWriter {
             sim: Arc::clone(&sim),
             fail: Arc::clone(&fail),

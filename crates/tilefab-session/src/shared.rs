@@ -195,6 +195,12 @@ impl Shared {
 
     /// The writes of a closed session (see [`AfterClose`]).
     pub fn write_after_close(&self, lines: &[String]) -> io::Result<()> {
+        let lines: Vec<Line<'static>> = lines.iter().map(|line| Line::from_ansi(line)).collect();
+        self.write_lines_after_close(&lines)
+    }
+
+    /// [`write_after_close`](Self::write_after_close) for lines already filtered.
+    pub fn write_lines_after_close(&self, lines: &[Line<'_>]) -> io::Result<()> {
         if self.after_close == AfterClose::Discard {
             return Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
@@ -228,20 +234,13 @@ impl Shared {
         }
         self.writers_wake.notify_all();
     }
-
-    /// Move the writers to `writers`, and wake those waiting.
-    pub fn set_writers(&self, writers: WriterState) {
-        self.lock().writers = writers;
-        self.writers_wake.notify_all();
-    }
 }
 
-/// Write `lines` filtered by `Line::from_ansi`: styled again with SGR when `styled`, as plain
+/// Write `lines` (filtered by `Line::from_ansi`): styled again with SGR when `styled`, as plain
 /// text otherwise. The original bytes never reach `out`.
-fn write_lines(out: &mut impl Write, lines: &[String], styled: bool) -> io::Result<()> {
+fn write_lines(out: &mut impl Write, lines: &[Line<'_>], styled: bool) -> io::Result<()> {
     for line in lines {
-        let line = Line::from_ansi(line);
-        out.write_all(encode_line(&line, styled).as_bytes())?;
+        out.write_all(encode_line(line, styled).as_bytes())?;
         out.write_all(b"\n")?;
     }
     out.flush()

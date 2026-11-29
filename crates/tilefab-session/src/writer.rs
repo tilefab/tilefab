@@ -29,7 +29,10 @@ use crate::shared::Shared;
 ///    a `write` waits for the terminal to catch up, on every thread but the session's own
 ///    (which never waits: its writes, a `tracing` warning raised while it draws, may exceed
 ///    the budget). Nothing is dropped while the session is open. This only happens under a
-///    sustained flood of output, but it can then stall a tokio worker briefly.
+///    sustained flood of output, but it can then stall a tokio worker briefly. After a
+///    failure (a terminal write error, a keyboard read error, a panic), the output not yet
+///    drawn, then the `finish` message, go to the after-close destination (rule 5), in order;
+///    rows of the frame that failed may then appear twice, never be lost.
 /// 5. **During and after the close.** While [`Session::finish`](crate::Session::finish)
 ///    restores the terminal, a `write` waits; afterwards, with
 ///    [`AfterClose::Stderr`](crate::AfterClose::Stderr) (the default), complete lines go to
