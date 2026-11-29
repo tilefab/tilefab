@@ -764,6 +764,11 @@ spawns no task, so it works with any executor.
 - `session.add_history(line)`, `clear_screen()` and `set_prompt(…)` are queued after the
   output already written. Ctrl+L clears the screen too, without an event (rebind it in the
   keymap to use it otherwise); with the editor alone, it gives `EditorEvent::ClearScreen`.
+- `SessionOptions::completer(…)` gives the session's editor Tab completion (see
+  [Completion](#a-prompt-with-the-line-editor)), and `hinter(…)` replaces the hint source
+  (`None` turns hints off); both run on the session's thread and must not block.
+  `session.take_history_error()` reports, once, an error writing the history file (it is
+  checked after each submitted line and each `add_history`).
 - `session.size()` is the terminal size, known from the start and updated before `Resized`
   is sent; `writer.terminal_size()` gives it to code that only holds a writer (to lay a table
   out at the terminal width, for instance).

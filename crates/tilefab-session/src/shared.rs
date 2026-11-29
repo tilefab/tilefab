@@ -106,6 +106,8 @@ pub(crate) struct Shared {
     cols: AtomicU16,
     rows: AtomicU16,
     pub late_sink: Mutex<LateSink>,
+    /// The last error writing the history file, for `Session::take_history_error`.
+    pub history_error: Mutex<Option<io::Error>>,
     /// A writer of `SessionWriter::capture`: lines go here instead of a terminal.
     #[cfg(any(test, feature = "testing"))]
     pub capture: Option<std::sync::mpsc::Sender<Line<'static>>>,
@@ -133,6 +135,7 @@ impl Shared {
             cols: AtomicU16::new(0),
             rows: AtomicU16::new(0),
             late_sink: Mutex::new(LateSink::Stderr),
+            history_error: Mutex::new(None),
             #[cfg(any(test, feature = "testing"))]
             capture: None,
             #[cfg(feature = "signals")]

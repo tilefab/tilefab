@@ -13,7 +13,7 @@ use tilefab_input::LineEditor;
 use tilefab_term::{DefaultTerminal, Terminal, TerminalOptions, Viewport, init_with_options};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::options::{SessionEvent, SessionOptions};
+use crate::options::{HinterChoice, SessionEvent, SessionOptions};
 use crate::owner::{Owner, Screen};
 use crate::shared::{Finish, Item, Shared, WriterState, broken_pipe, panicked};
 use crate::status::StatusRow;
@@ -155,6 +155,14 @@ impl Session {
         if let Some(history) = options.history {
             editor = editor.with_history(history);
         }
+        if let Some(completer) = options.completer {
+            editor = editor.with_completer(completer);
+        }
+        editor = match options.hinter {
+            HinterChoice::Default => editor,
+            HinterChoice::Custom(hinter) => editor.with_hinter(hinter),
+            HinterChoice::Off => editor.without_hinter(),
+        };
         let mut owner = Owner::new(
             Arc::clone(&shared),
             screen,
@@ -278,6 +286,18 @@ impl Session {
             .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
             .collect();
         self.shared.push(Item::Status { rows, lines });
+    }
+
+    /// The last error writing the history file, once (see `History::take_error`): the
+    /// session checks after each submitted line and each [`add_history`](Self::add_history).
+    /// The history keeps working in memory after it (no more writes to the file).
+    #[must_use]
+    pub fn take_history_error(&self) -> Option<io::Error> {
+        self.shared
+            .history_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     /// Replace the prompt from the next frame on.

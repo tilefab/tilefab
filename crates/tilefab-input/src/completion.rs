@@ -21,6 +21,13 @@ pub trait Completer: Send {
     fn complete(&self, line: &str, cursor: usize) -> Completions;
 }
 
+/// A boxed completer (`Box<dyn Completer>`) is a completer too.
+impl<C: Completer + ?Sized> Completer for Box<C> {
+    fn complete(&self, line: &str, cursor: usize) -> Completions {
+        (**self).complete(line, cursor)
+    }
+}
+
 /// What a [`Completer`] proposes: candidates that replace `line[start..cursor]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Completions {

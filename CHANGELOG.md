@@ -47,6 +47,10 @@ break the API).
   screen (`+n more` beyond), redrawn every `SessionOptions::status_tick`;
   `Session::print_and_set_status` prints a last line and changes the rows in one frame. The
   `session` example's `task` command and a `status` scenario in `tools/check_session.py`.
+- `SessionOptions::completer` and `SessionOptions::hinter` (a session's editor can complete,
+  and its hints be replaced or turned off), `Session::take_history_error` (history file
+  write errors after the load); `LineEditor::without_hinter`; `Box<dyn Completer>` and
+  `Box<dyn Hinter>` implement their traits.
 - `is_unsafe_format` and `is_forbidden` (`tilefab-core`): the characters tilefab never shows.
 
 ### Changed

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use tilefab_core::text::Line;
-use tilefab_input::{EditorConfig, History};
+use tilefab_input::{Completer, EditorConfig, Hinter, History};
 use tilefab_term::ScrollMode;
 
 #[cfg(feature = "signals")]
@@ -17,7 +17,6 @@ pub const DEFAULT_OUTPUT_BUDGET: usize = 16 * 1024 * 1024;
 ///
 /// New fields may come in minor versions, so it cannot be written as a struct literal outside
 /// this crate.
-#[derive(Debug)]
 #[non_exhaustive]
 pub struct SessionOptions {
     /// Prompt drawn before the edited line. Build it with
@@ -49,6 +48,48 @@ pub struct SessionOptions {
     /// What a later termination signal does (default [`SecondSignal::ForceExit`]).
     #[cfg(feature = "signals")]
     pub second_signal: SecondSignal,
+    /// Set by [`completer`](Self::completer).
+    pub(crate) completer: Option<Box<dyn Completer>>,
+    /// Set by [`hinter`](Self::hinter).
+    pub(crate) hinter: HinterChoice,
+}
+
+/// The hint source of the session's editor.
+pub(crate) enum HinterChoice {
+    /// The editor's default, [`HistoryHinter`](tilefab_input::HistoryHinter).
+    Default,
+    Custom(Box<dyn Hinter>),
+    /// No hints.
+    Off,
+}
+
+impl std::fmt::Debug for SessionOptions {
+    /// The completer and the hinter are shown as present or absent.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let hinter = match self.hinter {
+            HinterChoice::Default => "default",
+            HinterChoice::Custom(_) => "custom",
+            HinterChoice::Off => "none",
+        };
+        let mut debug = f.debug_struct("SessionOptions");
+        debug
+            .field("prompt", &self.prompt)
+            .field("editor", &self.editor)
+            .field("history", &self.history)
+            .field("echo_submitted", &self.echo_submitted)
+            .field("output_budget", &self.output_budget)
+            .field("scroll_mode", &self.scroll_mode)
+            .field("status_tick", &self.status_tick)
+            .field("after_close", &self.after_close);
+        #[cfg(feature = "signals")]
+        debug
+            .field("handle_signals", &self.handle_signals)
+            .field("second_signal", &self.second_signal);
+        debug
+            .field("completer", &self.completer.is_some())
+            .field("hinter", &hinter)
+            .finish()
+    }
 }
 
 impl SessionOptions {
@@ -68,7 +109,27 @@ impl SessionOptions {
             handle_signals: true,
             #[cfg(feature = "signals")]
             second_signal: SecondSignal::default(),
+            completer: None,
+            hinter: HinterChoice::Default,
         }
+    }
+
+    /// Tab completion on the session's line editor (none by default). The completer runs on
+    /// the session's thread, at each Tab: it must answer quickly and never block (no I/O
+    /// that can wait, no lock held by a slow task), or the prompt freezes meanwhile.
+    #[must_use]
+    pub fn completer(mut self, completer: impl Completer + 'static) -> Self {
+        self.completer = Some(Box::new(completer));
+        self
+    }
+
+    /// Replace the hint source (default
+    /// [`HistoryHinter`](tilefab_input::HistoryHinter)); `None` turns hints off. Like the
+    /// completer, it runs on the session's thread and must not block.
+    #[must_use]
+    pub fn hinter(mut self, hinter: Option<Box<dyn Hinter>>) -> Self {
+        self.hinter = hinter.map_or(HinterChoice::Off, HinterChoice::Custom);
+        self
     }
 
     /// Set [`editor`](Self::editor).
