@@ -23,6 +23,8 @@ break the API).
 - `Terminal::clear_screen` (`tilefab-term`): a queued clear of the visible screen, applied by
   the next `draw` after the pending rows, with the inline viewport moved to the top row.
 - `widget-demo`: a `clear` command.
+- `widget-demo --version`: the version and, in a build from a clone of the repository, the
+  commit it was built from (`0.2.0+12.g8d0ce0c`).
 - `Session` (new crate `tilefab-session`, feature `tokio` of `tilefab`): a readline-style
   prompt session. An owner thread draws the terminal and runs the line editor, a keyboard
   thread reads input; cloneable `SessionWriter`s print above the prompt from any thread or

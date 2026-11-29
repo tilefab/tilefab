@@ -66,13 +66,32 @@ step cargo package --locked --allow-dirty "${LIBRARIES[@]}" -p widget-demo
 # API compatibility with the last release (the newest `v*` tag): a breaking change needs a new
 # version (0.1 → 0.2). Each crate is checked on its own: the façade's re-exports are covered
 # through the crates that define them. Before the first release there is nothing to compare.
+# Between two releases, the version is still the one of the last tag, and cargo-semver-checks
+# reads it as a patch release: a change that needs more is only reported (the level is chosen
+# when releasing, with tools/bump_version.sh). Once the version is bumped, it must be enough.
 # A new toolchain may need a newer cargo-semver-checks (rustdoc JSON format): update both.
 if last_release=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null); then
     if ! command -v cargo-semver-checks >/dev/null 2>&1; then
         echo "error: cargo-semver-checks is not installed (cargo install --locked cargo-semver-checks@0.51.0)" >&2
         exit 1
     fi
-    step cargo semver-checks "${LIBRARIES[@]}" --baseline-rev "$last_release"
+    version=$(awk '/^\[workspace\.package\]/ { in_package = 1; next }
+                   /^\[/ { in_package = 0 }
+                   in_package && /^version *=/ { gsub(/^[^"]*"|".*$/, ""); print; exit }' Cargo.toml)
+    if [[ "$version" != "${last_release#v}" ]]; then
+        step cargo semver-checks "${LIBRARIES[@]}" --baseline-rev "$last_release"
+    else
+        printf '\n==> cargo semver-checks %s --baseline-rev %s (report only: version %s not bumped yet)\n' \
+            "${LIBRARIES[*]}" "$last_release" "$version"
+        if ! cargo semver-checks "${LIBRARIES[@]}" --baseline-rev "$last_release"; then
+            message="changes since $last_release need more than a patch release: choose the level with tools/bump_version.sh when releasing"
+            if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+                echo "::warning title=cargo semver-checks::$message"
+            else
+                echo "warning: $message" >&2
+            fi
+        fi
+    fi
 else
     printf '\n==> cargo semver-checks: skipped, no release tag (v*) yet\n'
 fi
