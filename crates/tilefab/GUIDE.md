@@ -14,6 +14,7 @@ example compiles on its own (they are checked by `cargo test`). New to tilefab? 
 - [Keyboard input](#keyboard-input)
 - [A real event loop: background work and threads](#a-real-event-loop-background-work-and-threads)
 - [A prompt with the line editor](#a-prompt-with-the-line-editor)
+- [A prompt session with tokio](#a-prompt-session-with-tokio)
 - [Logs from `tracing`](#logs-from-tracing)
 - [Running without a terminal](#running-without-a-terminal)
 - [Fullscreen applications](#fullscreen-applications)
@@ -738,6 +739,87 @@ fn bind_ctrl_l(editor: &mut LineEditor) {
 
 The default keys are those of readline: the `widget-demo` README lists them.
 
+## A prompt session with tokio
+
+With the `tokio` feature, `Session` gives the whole readline-style program in a few calls:
+a prompt at the bottom of the terminal, output printed above it from any thread or task, and
+the user's input as events to `await`. It owns the terminal: a thread of its own draws the
+frames and runs the line editor, another reads the keyboard. It uses only `tokio::sync` and
+spawns no task, so it works with any executor.
+
+- `Session::open(options)` sets the terminal up, or returns `Ok(None)` when stdin or stdout is
+  not a terminal. `SessionOptions::new(prompt)` takes the prompt (`Line::from_ansi` turns an
+  SGR-colored string into one), then the editor settings, a history, the scroll mode…
+- `session.writer()` gives a `SessionWriter`: an `io::Write`, `Clone + Send + Sync`, for
+  `writeln!`, a logger or any task. Each `write!` is printed in one piece, nothing is ever
+  dropped (a writer waits when too much output is queued), and escape sequences other than
+  SGR colors are removed.
+- `session.next_event().await` returns a `SessionEvent`: `Line` (Enter; the line is also
+  printed above, after its prompt), `Resized`, `Interrupted` (Ctrl+C), `Eof` (Ctrl+D on an
+  empty line). The future can be dropped and created again (in a `select!`) without losing
+  an event.
+- `session.add_history(line)`, `clear_screen()` and `set_prompt(…)` are queued after the
+  output already written.
+- `session.finish(message).await` prints everything still queued and the message, restores
+  the terminal and returns the first error the session met. Writes after it go to stderr
+  (`AfterClose::Stderr`, the default) or fail (`AfterClose::Discard`).
+
+```rust
+# #[cfg(feature = "tokio")]
+# mod example {
+use std::io::{self, Write};
+
+use tilefab::{EditorConfig, Line, Session, SessionEvent, SessionOptions};
+
+async fn run() -> io::Result<()> {
+    let prompt = Line::from_ansi("\x1b[1;32m>\x1b[0m ");
+    // Lines are recorded in the history only once they are known commands.
+    let editor = EditorConfig::default().auto_history(false);
+    let Some(mut session) = Session::open(SessionOptions::new(prompt).editor(editor))? else {
+        return Ok(()); // not a terminal
+    };
+    let mut out = session.writer();
+    // Any thread or task can print above the prompt.
+    let mut background = session.writer();
+    std::thread::spawn(move || writeln!(background, "\x1b[2mindexing done\x1b[0m"));
+    loop {
+        match session.next_event().await? {
+            SessionEvent::Line(line) => match line.trim() {
+                "quit" => break,
+                "clear" => {
+                    session.add_history("clear");
+                    session.clear_screen();
+                }
+                "" => {}
+                other => writeln!(out, "unknown command: {other}")?,
+            },
+            SessionEvent::Interrupted | SessionEvent::Eof => break,
+            _ => {}
+        }
+    }
+    session.finish(Some("bye")).await
+}
+
+/// No runtime is needed: here, the current thread runs the future.
+fn main() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread().build()?.block_on(run())
+}
+# }
+# fn main() {}
+```
+
+**Termination signals.** With the `signals` feature, SIGTERM and SIGHUP (on Windows, closing
+the console, logging off, shutting down) arrive as `SessionEvent::Terminated { signal }`
+instead of killing the process in raw mode: shut down as usual, `finish`, then exit with
+`signal.exit_code()` (143 for SIGTERM, 129 for SIGHUP). The session must then be opened inside a
+tokio runtime with its I/O driver (`enable_all`). A second SIGTERM, at least a second later,
+restores the terminal and exits at once (`SecondSignal::ForceExit`, the default), for an
+application stuck in its shutdown; `SecondSignal::Report` reports it instead.
+
+**Testing.** With the `testing` feature, `SessionWriter::capture()` gives a writer and the
+lines it printed, and `Session::open_simulated(options, size)` runs a session on an emulated
+terminal: push key events, read the screen.
+
 ## Logs from `tracing`
 
 The logs of a program, and of its dependencies, must go through the terminal too (see
@@ -913,7 +995,9 @@ fn main() -> std::io::Result<()> {
 |---|---|---|
 | `widget` | on | `LineWidget` and its types |
 | `input` | on | `LineEditor` and its types |
-| `testing` | off | the test backend (`Backend::with_fixed`…): for dev-dependencies only |
+| `tokio` | off | `Session`, the prompt session (implies `input`; uses `tokio::sync` only) |
+| `signals` | off | termination signals reported by the session (implies `tokio`) |
+| `testing` | off | the test backend (`Backend::with_fixed`…), and with `tokio` the simulated session: for dev-dependencies only |
 
 For the terminal layer alone: `tilefab = { version = "0.1", default-features = false }`.
 

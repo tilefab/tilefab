@@ -1,0 +1,463 @@
+//! Tests of the session on a simulated terminal.
+
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use tilefab_core::layout::Size;
+use tilefab_core::text::Line;
+use tilefab_input::EditorConfig;
+
+use crate::shared::{Item, LateSink};
+use crate::{AfterClose, Session, SessionEvent, SessionOptions, SessionWriter, SimulatedTerminal};
+
+fn open(options: SessionOptions) -> (Session, SimulatedTerminal) {
+    Session::open_simulated(options, Size::new(80, 24)).unwrap()
+}
+
+fn key(code: KeyCode) -> Event {
+    Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+fn ctrl(c: char) -> Event {
+    Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL))
+}
+
+fn type_text(terminal: &SimulatedTerminal, text: &str) {
+    for c in text.chars() {
+        terminal.push(key(KeyCode::Char(c)));
+    }
+}
+
+/// Wait until `condition` holds, for at most 10 s.
+fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !condition() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "timed out: {what}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The last non-empty row of the screen (the prompt, at rest).
+fn prompt_row(terminal: &SimulatedTerminal) -> String {
+    terminal
+        .screen_lines()
+        .into_iter()
+        .rfind(|line| !line.is_empty())
+        .unwrap_or_default()
+}
+
+/// Replace stderr, for the writes after close, with a buffer.
+fn capture_stderr(session: &Session, terminal: bool) -> Arc<Mutex<Vec<u8>>> {
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    *session.shared().late_sink.lock().unwrap() = LateSink::Memory {
+        buffer: Arc::clone(&buffer),
+        terminal,
+    };
+    buffer
+}
+
+fn text_of(buffer: &Mutex<Vec<u8>>) -> String {
+    String::from_utf8(buffer.lock().unwrap().clone()).unwrap()
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn typing_during_a_flood_of_output_loses_nothing() {
+    let (session, terminal) = open(SessionOptions::new("> ").output_budget(4096));
+    let writers: Vec<_> = (0..4)
+        .map(|t| {
+            let mut out = session.writer();
+            std::thread::spawn(move || {
+                for i in 0..2500 {
+                    writeln!(out, "w{t}-{i:04}").unwrap();
+                }
+            })
+        })
+        .collect();
+    type_text(&terminal, "hello");
+    for writer in writers {
+        writer.join().unwrap();
+    }
+    wait_until("all the output drawn", || {
+        let lines = terminal.all_lines();
+        (0..4).all(|t| lines.contains(&format!("w{t}-2499")))
+    });
+    wait_until("the prompt", || prompt_row(&terminal) == "> hello");
+    let lines = terminal.all_lines();
+    for t in 0..4 {
+        for i in 0..2500 {
+            let marker = format!("w{t}-{i:04}");
+            let count = lines.iter().filter(|line| **line == marker).count();
+            assert_eq!(count, 1, "{marker} printed {count} times");
+        }
+    }
+    session.finish_blocking(None).unwrap();
+}
+
+#[test]
+fn one_write_is_never_interleaved_with_another_writer() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let other = {
+        let mut out = session.writer();
+        std::thread::spawn(move || {
+            for i in 0..300 {
+                writeln!(out, "other {i}").unwrap();
+            }
+        })
+    };
+    let mut out = session.writer();
+    for i in 0..100 {
+        write!(out, "block {i} a\nblock {i} b\nblock {i} c\n").unwrap();
+    }
+    other.join().unwrap();
+    session.finish_blocking(None).unwrap();
+    let lines = terminal.all_lines();
+    for i in 0..100 {
+        let a = lines
+            .iter()
+            .position(|line| *line == format!("block {i} a"))
+            .unwrap();
+        assert_eq!(lines[a + 1], format!("block {i} b"));
+        assert_eq!(lines[a + 2], format!("block {i} c"));
+    }
+}
+
+#[test]
+fn flush_and_drop_queue_a_partial_line_and_crlf_is_one_line() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let mut out = session.writer();
+    write!(out, "partial").unwrap();
+    out.flush().unwrap();
+    write!(out, "windows\r\nnext").unwrap();
+    drop(out);
+    let mut other = session.writer();
+    write!(other, "dropped without newline").unwrap();
+    drop(other);
+    session.finish_blocking(None).unwrap();
+    let lines = terminal.all_lines();
+    for expected in ["partial", "windows", "next", "dropped without newline"] {
+        assert!(
+            lines.iter().any(|line| line == expected),
+            "{expected}: {lines:?}"
+        );
+    }
+    assert!(!lines.iter().any(|line| line.contains('\r')));
+}
+
+#[test]
+fn the_owner_thread_never_waits_for_the_budget() {
+    let (session, terminal) = open(SessionOptions::new("> ").output_budget(0));
+    // Exhaust the budget: the session cannot draw while the first frame is being made.
+    let writer = session.writer();
+    let (done, finished) = std::sync::mpsc::channel();
+    session.shared().push(Item::Run(Box::new(move || {
+        // A `tracing` subscriber writing into the session, as an application's logger does,
+        // and a warning raised on the owner thread (as tilefab's own warnings are).
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .without_time()
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            for i in 0..100 {
+                tracing::warn!("warning {i} from the owner thread");
+            }
+        });
+        done.send(()).unwrap();
+    })));
+    finished
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the owner thread blocked on its own writes");
+    wait_until("the warnings drawn", || {
+        terminal
+            .all_lines()
+            .iter()
+            .any(|line| line.contains("warning 99 from the owner thread"))
+    });
+    session.finish_blocking(None).unwrap();
+}
+
+#[test]
+fn a_dropped_next_event_future_loses_no_line() {
+    runtime().block_on(async {
+        let (mut session, terminal) = open(SessionOptions::new("> ").echo_submitted(false));
+        let typist = std::thread::spawn(move || {
+            for i in 0..50 {
+                type_text(&terminal, &format!("line {i}"));
+                terminal.push(key(KeyCode::Enter));
+            }
+            terminal
+        });
+        let mut lines = Vec::new();
+        let mut dropped = 0;
+        while lines.len() < 50 {
+            tokio::select! {
+                event = session.next_event() => match event.unwrap() {
+                    SessionEvent::Line(line) => lines.push(line),
+                    other => panic!("unexpected {other:?}"),
+                },
+                () = tokio::task::yield_now() => dropped += 1,
+            }
+        }
+        assert!(dropped > 0, "the future was never dropped");
+        let expected: Vec<String> = (0..50).map(|i| format!("line {i}")).collect();
+        assert_eq!(lines, expected);
+        let _terminal = typist.join().unwrap();
+        session.finish(None).await.unwrap();
+    });
+}
+
+#[test]
+fn next_event_survives_1000_drops() {
+    runtime().block_on(async {
+        let (mut session, terminal) = open(SessionOptions::new("> "));
+        for _ in 0..1000 {
+            let _ = tokio::time::timeout(Duration::ZERO, session.next_event()).await;
+        }
+        type_text(&terminal, "kept");
+        terminal.push(key(KeyCode::Enter));
+        let mut dropped = 0;
+        let line = loop {
+            if let Ok(event) = tokio::time::timeout(Duration::ZERO, session.next_event()).await {
+                break event.unwrap();
+            }
+            dropped += 1;
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        };
+        assert_eq!(
+            line,
+            SessionEvent::Line("kept".into()),
+            "after {dropped} drops"
+        );
+        session.finish(None).await.unwrap();
+    });
+}
+
+#[test]
+fn finish_drains_the_output_and_prints_the_message() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let mut out = session.writer();
+    for i in 0..200 {
+        writeln!(out, "queued {i}").unwrap();
+    }
+    session
+        .finish_blocking(Some("\x1b[1mgoodbye\x1b[0m"))
+        .unwrap();
+    let lines = terminal.all_lines();
+    let last = lines.iter().position(|line| line == "queued 199").unwrap();
+    let message = lines.iter().position(|line| line == "goodbye").unwrap();
+    assert!(message > last, "the message comes after the output");
+    assert!(
+        lines.iter().all(|line| !line.starts_with('>')),
+        "viewport left on screen"
+    );
+}
+
+#[test]
+fn writes_during_the_close_wait_then_reach_stderr() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let stderr = capture_stderr(&session, false);
+    let mut out = session.writer();
+    let writer = std::thread::spawn(move || {
+        let mut i = 0;
+        // Until the session is closed: the writes after it go to stderr.
+        loop {
+            writeln!(out, "line {i}").unwrap();
+            i += 1;
+            if i % 16 == 0 {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            if i % 64 == 0 && out.shared_is_closed() {
+                // A few more, after the close.
+                for _ in 0..3 {
+                    writeln!(out, "line {i}").unwrap();
+                    i += 1;
+                }
+                return i;
+            }
+        }
+    });
+    std::thread::sleep(Duration::from_millis(20));
+    session.finish_blocking(None).unwrap();
+    let written = writer.join().unwrap();
+    let on_screen: std::collections::HashSet<String> = terminal.all_lines().into_iter().collect();
+    let late = text_of(&stderr);
+    let late: Vec<&str> = late.lines().collect();
+    assert!(!late.is_empty(), "nothing reached stderr");
+    // Every line exactly once, and stderr only has the end, in order.
+    let first_late: usize = late[0]["line ".len()..].parse().unwrap();
+    for i in 0..written {
+        let line = format!("line {i}");
+        if i < first_late {
+            assert!(on_screen.contains(&line), "{line} lost");
+        } else {
+            assert_eq!(late[i - first_late], line);
+            assert!(!on_screen.contains(&line), "{line} printed twice");
+        }
+    }
+}
+
+#[test]
+fn writes_after_close_are_discarded_on_request() {
+    let (session, _terminal) = open(SessionOptions::new("> ").after_close(AfterClose::Discard));
+    let mut out = session.writer();
+    session.finish_blocking(None).unwrap();
+    let error = writeln!(out, "too late").unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+}
+
+#[test]
+fn a_late_line_reaches_stderr_filtered() {
+    let (session, _terminal) = open(SessionOptions::new("> "));
+    let plain = capture_stderr(&session, false);
+    let mut out = session.writer();
+    session.finish_blocking(None).unwrap();
+    writeln!(out, "\x1b[31mred\x1b[0m \x1b]52;c;c2VjcmV0\x07text").unwrap();
+    assert_eq!(text_of(&plain), "red text\n");
+
+    let (session, _terminal) = open(SessionOptions::new("> "));
+    let styled = capture_stderr(&session, true);
+    let mut out = session.writer();
+    session.finish_blocking(None).unwrap();
+    writeln!(out, "\x1b[31mred\x1b[0m \x1b]52;c;c2VjcmV0\x07text").unwrap();
+    assert_eq!(text_of(&styled), "\x1b[0;31mred\x1b[0m text\n");
+}
+
+#[test]
+fn a_write_error_ends_the_session_once() {
+    runtime().block_on(async {
+        let (mut session, terminal) =
+            open(SessionOptions::new("> ").after_close(AfterClose::Discard));
+        let mut out = session.writer();
+        terminal.fail_next_write();
+        writeln!(out, "this frame fails").unwrap();
+        let error = session.next_event().await.unwrap_err();
+        assert_eq!(error.to_string(), "injected write error");
+        let again = session.next_event().await.unwrap_err();
+        assert_eq!(again.kind(), io::ErrorKind::BrokenPipe);
+        let finished = session.finish(None).await.unwrap_err();
+        assert_eq!(finished.to_string(), "injected write error");
+        // The writers are closed.
+        assert_eq!(
+            writeln!(out, "late").unwrap_err().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+    });
+}
+
+#[test]
+fn the_echo_precedes_the_response() {
+    runtime().block_on(async {
+        let (mut session, terminal) =
+            open(SessionOptions::new(Line::from_ansi("\x1b[1m>\x1b[0m ")));
+        let mut out = session.writer();
+        type_text(&terminal, "status");
+        terminal.push(key(KeyCode::Enter));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::Line("status".into())
+        );
+        writeln!(out, "all good").unwrap();
+        session.finish(None).await.unwrap();
+        let lines = terminal.all_lines();
+        let echo = lines.iter().position(|line| line == "> status").unwrap();
+        let response = lines.iter().position(|line| line == "all good").unwrap();
+        assert_eq!(response, echo + 1);
+    });
+}
+
+#[test]
+fn keys_resize_and_history() {
+    runtime().block_on(async {
+        let options = SessionOptions::new("> ").editor(EditorConfig::default().auto_history(false));
+        let (mut session, terminal) = open(options);
+        terminal.push(ctrl('c'));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::Interrupted
+        );
+        terminal.push(ctrl('d'));
+        assert_eq!(session.next_event().await.unwrap(), SessionEvent::Eof);
+        terminal.push(Event::Resize(120, 36));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::Resized {
+                cols: 120,
+                rows: 36
+            }
+        );
+        assert_eq!(terminal.screen_lines().len(), 36);
+        // History: nothing recorded automatically; `add_history` does it.
+        type_text(&terminal, "scan");
+        terminal.push(key(KeyCode::Enter));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::Line("scan".into())
+        );
+        terminal.push(key(KeyCode::Up));
+        session.add_history("scan --all");
+        terminal.push(key(KeyCode::Up));
+        wait_until("the recalled entry", || {
+            prompt_row(&terminal) == "> scan --all"
+        });
+        session.finish(None).await.unwrap();
+    });
+}
+
+#[test]
+fn clear_screen_and_set_prompt() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let mut out = session.writer();
+    for i in 0..40 {
+        writeln!(out, "before {i}").unwrap();
+    }
+    session.clear_screen();
+    writeln!(out, "after").unwrap();
+    session.set_prompt(Line::from("$ "));
+    wait_until("the cleared screen", || {
+        let screen = terminal.screen_lines();
+        screen[0] == "after" && screen[1] == "$"
+    });
+    assert!(terminal.screen_lines()[2..].iter().all(String::is_empty));
+    session.finish_blocking(None).unwrap();
+}
+
+#[test]
+fn a_paste_never_submits() {
+    runtime().block_on(async {
+        let (mut session, terminal) = open(SessionOptions::new("> "));
+        terminal.push(Event::Paste("one\ntwo".into()));
+        wait_until("the pasted text", || prompt_row(&terminal) == "> one two");
+        terminal.push(key(KeyCode::Enter));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::Line("one two".into())
+        );
+        session.finish(None).await.unwrap();
+    });
+}
+
+#[test]
+fn capture_yields_filtered_lines() {
+    let (mut writer, lines) = SessionWriter::capture();
+    let mut clone = writer.clone();
+    writeln!(writer, "\x1b[1mone\x1b[0m\ntwo").unwrap();
+    write!(clone, "three").unwrap();
+    drop(writer);
+    drop(clone);
+    let texts: Vec<String> = lines
+        .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert_eq!(texts, ["one", "two", "three"]);
+}

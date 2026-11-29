@@ -593,8 +593,10 @@ dependencies = [
  "stats_alloc",
  "tilefab-core",
  "tilefab-input",
+ "tilefab-session",
  "tilefab-term",
  "tilefab-widget",
+ "tokio",
  "tracing",
  "tracing-subscriber",
 ]
@@ -617,6 +619,19 @@ dependencies = [
  "proptest",
  "tilefab-core",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "tilefab-session"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "tilefab-core",
+ "tilefab-input",
+ "tilefab-term",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

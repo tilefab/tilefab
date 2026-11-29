@@ -9,7 +9,8 @@
 # (`cargo install --locked cargo-semver-checks@0.51.0`): see the end of this script.
 # Cargo commands run with `--locked`: a Cargo.lock out of sync with Cargo.toml fails instead of
 # being updated silently.
-# The pty scripts of tools/ (check_inline.py, check_app.py, check_default_terminal.py) run in
+# The pty scripts of tools/ (check_inline.py, check_app.py, check_default_terminal.py,
+# check_session.py) run in
 # the `pty` job of the CI workflow, and the fuzzing in fuzz.yml: neither is run here (see
 # CONTRIBUTING.md).
 
@@ -38,7 +39,7 @@ step cargo test --locked --profile ci --all-features
 RUSTDOCFLAGS="-D warnings" step cargo doc --locked --no-deps
 # The façade with fewer features: each optional layer alone, and none (the terminal layer
 # only). The workspace runs above enable every feature, which hides a missing `cfg`.
-for features in "" "input" "widget"; do
+for features in "" "input" "widget" "tokio" "signals"; do
     step cargo clippy --locked -p tilefab --all-targets --no-default-features --features "$features" -- -D warnings
     step cargo test --locked -p tilefab --no-default-features --features "$features"
     RUSTDOCFLAGS="-D warnings" step cargo doc --locked --no-deps -p tilefab --no-default-features --features "$features"
@@ -52,7 +53,7 @@ step cargo deny --locked check
 step cargo deny --locked --manifest-path fuzz/Cargo.toml check
 
 # The library crates, in the order of their dependencies.
-LIBRARIES=(-p tilefab-core -p tilefab-term -p tilefab-widget -p tilefab-input -p tilefab)
+LIBRARIES=(-p tilefab-core -p tilefab-term -p tilefab-widget -p tilefab-input -p tilefab-session -p tilefab)
 
 # Packaging: each published crate (the libraries and the demo) is built from its own archive,
 # as `cargo publish` will do (files read by `include_str!`, the `LICENSE` links, versions of

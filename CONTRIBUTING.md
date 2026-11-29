@@ -7,7 +7,8 @@ the library, read the [quickstart](crates/tilefab/QUICKSTART.md) and the
 Ground rules:
 
 - the crates only depend downward (`tilefab-core` ← `tilefab-term`, `tilefab-widget`,
-  `tilefab-input` ← `tilefab` ← the applications): never add an upward or sideways dependency;
+  `tilefab-input` ← `tilefab-session` (on `term` and `input`) ← `tilefab` ← the applications):
+  never add an upward or sideways dependency;
 - the documentation, the code comments and every message of the code are in English;
 - every example of `crates/tilefab/QUICKSTART.md` and `crates/tilefab/GUIDE.md` is compiled by
   `cargo test` (they are included in the `tilefab` crate documentation), and
@@ -35,8 +36,8 @@ In the demo, a single UI loop owns the `Terminal`; nothing else writes to stdout
 | `apps/widget-demo/src/headless.rs` | degraded mode without a TTY |
 | `apps/quickstart/src/main.rs` | the program of `crates/tilefab/QUICKSTART.md`; its test checks that the quickstart and both READMEs show it verbatim |
 | `crates/tilefab-*`, `crates/tilefab` | the library: see below |
-| `crates/tilefab/examples/` | `fullscreen.rs` (full screen), `inline.rs` (variable-height viewport), `panic_report.rs` (a panic in the render function after a resize, for `check_default_terminal.py`) and `cell_alloc.rs` (allocations and time per frame: `cargo run --release --example cell_alloc`) |
-| `tools/` | pty harness (`pty_harness.py`), checks (`check_app.py`, `check_inline.py`, `check_default_terminal.py`), video recording and analysis (`record_check.sh`, `frames_check.py`) |
+| `crates/tilefab/examples/` | `fullscreen.rs` (full screen), `inline.rs` (variable-height viewport), `panic_report.rs` (a panic in the render function after a resize, for `check_default_terminal.py`), `session.rs` (the prompt session, for `check_session.py`) and `cell_alloc.rs` (allocations and time per frame: `cargo run --release --example cell_alloc`) |
+| `tools/` | pty harness (`pty_harness.py`), checks (`check_app.py`, `check_inline.py`, `check_default_terminal.py`, `check_session.py`), video recording and analysis (`record_check.sh`, `frames_check.py`) |
 
 ### The library: one Cargo workspace, one crate per layer
 
@@ -46,7 +47,8 @@ In the demo, a single UI loop owns the `Terminal`; nothing else writes to stdout
 | `crates/tilefab-term` | `backend`: ANSI sequences on a `W: Write` (cells, cursor, erasing, scroll regions); `terminal`: `Terminal` and `Frame` (diff with the previous frame, cursor, viewport); `viewport`: `Viewport` (full screen or inline), `ScrollMode`, commit placement rule; `init`: `TerminalGuard` (raw mode, alternate screen), panic hook; `DefaultTerminal` and `init_inline` / `init_fullscreen` (setup and restoration in one call); `poll_key`, `is_ctrl_c` | `tilefab-core`, crossterm |
 | `crates/tilefab-widget` | `LineWidget`: a one-line widget composed from a description string and lists of values, laid out again at every draw; drawn in a `Buffer` without I/O | `tilefab-core` |
 | `crates/tilefab-input` | `LineEditor`: prompt line editor (keymap, kill ring, undo, horizontal scrolling), without terminal I/O | crossterm (events), `tilefab-core` |
-| `crates/tilefab` | façade: re-exports all of the above under `tilefab::…`; features `widget` and `input` (on by default) | the four crates above |
+| `crates/tilefab-session` | `Session`: the prompt session (an owner thread for the terminal and the editor, a keyboard thread, cloneable `SessionWriter`s with backpressure, awaitable `SessionEvent`s, termination signals with the `signals` feature); `testing`: a simulated session | `tilefab-term`, `tilefab-input`, `tilefab-core`, crossterm, `tokio::sync` |
+| `crates/tilefab` | façade: re-exports all of the above under `tilefab::…`; features `widget` and `input` (on by default), `tokio` and `signals` (the session) | the crates above |
 | `apps/quickstart` | the program of the quickstart | `tilefab` |
 | `apps/widget-demo` | the demo application (binary `widget-demo`) | `tilefab` |
 
@@ -102,12 +104,14 @@ The CI job `platforms` runs clippy and the tests on Windows and macOS: the code 
 End to end, in a pty with a terminal emulator. The CI job `pty` (Linux) runs these three scripts on every push; locally, once: `python3 -m venv tools/.venv && tools/.venv/bin/pip install --require-hashes --only-binary=:all: -r tools/requirements-pty.txt` (pyte and wcwidth, pinned with the hash of their wheel), then `tools/.venv/bin/pip install -r tools/requirements.txt` for the video analysis (`frames_check.py`):
 
 ```sh
-cargo build --examples && cargo build
+cargo build --examples && cargo build && cargo build -p tilefab --example session --features signals
 tools/.venv/bin/python tools/check_inline.py   # height cycle 1 → 5 → 1 with logs: a single synchronized block per commit,
                                                # no ESC[J / ESC[2J, no log lost or duplicated, prompt not moving
-tools/.venv/bin/python tools/check_app.py      # Unicode input, burst of 7 tasks (`MAX_TASKS`), resize, zero width, zero height, line editor (history, completion menu, search, paste), signals (and a second signal on a stuck UI), panic, degraded mode
+tools/.venv/bin/python tools/check_app.py      # Unicode input, burst of 7 tasks (`MAX_TASKS`), resize, zero width, zero height, line editor (history, completion menu, search, paste), clear, signals (and a second signal on a stuck UI), panic, degraded mode
 tools/.venv/bin/python tools/check_default_terminal.py  # init_inline / init_fullscreen: quickstart (quit with q, to the end), and a panic in the render
                                                         # function after a resize: report kept on screen, line mode restored
+tools/.venv/bin/python tools/check_session.py  # the prompt session: output while typing, echo, resize, Ctrl+C, finish; SIGTERM (143),
+                                               # a forced second SIGTERM, a double SIGTERM, SIGHUP and a closed pty (129)
 ```
 
 The same scenarios on the release build (no overflow checks, no `debug_assert!`; `panic` must then be an unknown command): `cargo build --release && tools/.venv/bin/python tools/check_app.py --release`.

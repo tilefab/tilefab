@@ -20,9 +20,17 @@ default = ["widget", "input"]
 widget = ["dep:tilefab-widget"]
 # The prompt line editor (`LineEditor`).
 input = ["dep:tilefab-input"]
+# The prompt session (`Session`): a terminal owner thread, a cloneable writer and awaitable
+# input events. Needs the line editor; uses only `tokio::sync`, no runtime.
+tokio = ["input", "dep:tilefab-session"]
+# Termination signals (SIGTERM and SIGHUP; console close, logoff and shutdown on Windows)
+# reported as `SessionEvent::Terminated`. Needs a tokio runtime with its I/O driver when the
+# session opens.
+signals = ["tokio", "tilefab-session/signals"]
 # Hooks for tests of the terminal layer (`Backend::with_fixed`, `Terminal::backend_mut`…):
-# see the `testing` feature of `tilefab-term`. Enable it in dev-dependencies only.
-testing = ["tilefab-term/testing"]
+# see the `testing` feature of `tilefab-term`; with `tokio`, the session without a terminal
+# (`SessionWriter::capture`, `Session::open_simulated`). Enable it in dev-dependencies only.
+testing = ["tilefab-term/testing", "tilefab-session?/testing"]
 
 [dependencies]
 # Public dependency: `LineEditor::handle_key` and `KeyBinding` take crossterm types, so it is
@@ -33,9 +41,12 @@ tilefab-term.workspace = true
 tilefab-core.workspace = true
 tilefab-input = { workspace = true, optional = true }
 tilefab-widget = { workspace = true, optional = true }
+tilefab-session = { workspace = true, optional = true }
 
 [dev-dependencies]
 stats_alloc.workspace = true
+# The runtime of the `session` example and of the session example of GUIDE.md.
+tokio = { workspace = true, features = ["rt", "time"] }
 # The `tracing` example of GUIDE.md, compiled as a doctest.
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -53,6 +64,10 @@ required-features = ["widget"]
 [[example]]
 name = "cell_alloc"
 required-features = ["widget"]
+
+[[example]]
+name = "session"
+required-features = ["tokio"]
 
 [[test]]
 name = "terminal_alloc"

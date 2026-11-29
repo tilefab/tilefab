@@ -1,4 +1,5 @@
-//! Small terminal emulator for tests (compiled only with `cargo test`).
+//! Small terminal emulator for tests (compiled only with `cargo test` or the `testing`
+//! feature).
 //!
 //! It interprets only sequences emitted by our backend: cursor movement (`H`),
 //! clearing (`J`, `K`), scroll region (`r`), scrolling (`S`, `T`), line feeds,
@@ -35,6 +36,10 @@ pub struct BlockStats {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of the emulated terminal"
+)]
 pub struct Sim {
     pub width: u16,
     pub height: u16,
@@ -56,6 +61,9 @@ pub struct Sim {
     /// should never emit them. Tests check that this stays empty.
     pub out_of_range: Vec<String>,
     pending: Vec<u8>,
+    /// Accept a synchronized block end without its start (and the reverse): after a write
+    /// error, as a real terminal does.
+    pub lenient: bool,
 }
 
 fn blank_row(width: u16) -> Vec<String> {
@@ -64,11 +72,13 @@ fn blank_row(width: u16) -> Vec<String> {
 
 impl Sim {
     /// A terminal with the strict scrollback behavior (see the module header).
+    #[must_use]
     pub fn new(width: u16, height: u16) -> Self {
         Self::with_scrollback(width, height, true)
     }
 
     /// A terminal with xterm's scrollback behavior (see the module header).
+    #[must_use]
     pub fn xterm(width: u16, height: u16) -> Self {
         Self::with_scrollback(width, height, false)
     }
@@ -89,10 +99,12 @@ impl Sim {
             outside_sync: Vec::new(),
             out_of_range: Vec::new(),
             pending: Vec::new(),
+            lenient: false,
         }
     }
 
     /// Screen lines, without trailing spaces.
+    #[must_use]
     pub fn screen_lines(&self) -> Vec<String> {
         self.screen
             .iter()
@@ -101,6 +113,7 @@ impl Sim {
     }
 
     /// Scrollback followed by the screen, without trailing blank lines.
+    #[must_use]
     pub fn all_lines(&self) -> Vec<String> {
         let mut all: Vec<String> = self.scrollback.clone();
         all.extend(self.screen_lines());
@@ -147,7 +160,17 @@ impl Sim {
         let mut i = 0;
         while i < data.len() {
             let b = data[i];
-            if b == 0x1b {
+            if b == 0x1b
+                && data
+                    .get(i + 1)
+                    .is_some_and(|&next| next == b'7' || next == b'8')
+            {
+                // `ESC 7` / `ESC 8` (save and restore the cursor, around a scroll region
+                // reset by the restoration): saving only matters for that reset, which keeps
+                // the cursor anyway.
+                self.note_outside(&data[i..i + 2]);
+                i += 2;
+            } else if b == 0x1b {
                 // Incomplete sequence at the end of the data: keep it for the next `feed`.
                 let Some((consumed, seq)) = parse_csi(&data[i..]) else {
                     self.pending = data[i..].to_vec();
@@ -268,11 +291,11 @@ impl Sim {
                     Some(25) => self.cursor_visible = on,
                     Some(2026) => {
                         if on {
-                            assert!(!self.in_sync, "nested synchronized block");
+                            assert!(self.lenient || !self.in_sync, "nested synchronized block");
                             self.in_sync = true;
                             self.current = BlockStats::default();
                         } else {
-                            assert!(self.in_sync, "block end without a start");
+                            assert!(self.lenient || self.in_sync, "block end without a start");
                             self.in_sync = false;
                             self.blocks.push(std::mem::take(&mut self.current));
                         }
