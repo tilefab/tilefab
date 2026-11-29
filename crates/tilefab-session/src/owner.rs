@@ -198,6 +198,13 @@ impl<S: Screen> Owner<S> {
                 self.send(SessionEvent::Interrupted { abandoned });
             }
             EditorEvent::Eof => self.send(SessionEvent::Eof),
+            // Ctrl+L: like `Session::clear_screen`, after the output already queued.
+            EditorEvent::ClearScreen => self.entries.push_back(Entry {
+                rows: VecDeque::new(),
+                bytes: 0,
+                clear: true,
+                source: Vec::new(),
+            }),
             // `Changed`, `Ignored`: the next frame redraws the line.
             _ => {}
         }

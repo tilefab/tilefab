@@ -495,6 +495,8 @@ impl App {
             EditorEvent::Submit(line) => self.accept_line(&line),
             // Ctrl+C, or Ctrl+D on an empty line.
             EditorEvent::Interrupt { .. } | EditorEvent::Eof => self.should_quit = true,
+            // Ctrl+L, like `clear`.
+            EditorEvent::ClearScreen => self.clear_requested = true,
             // `Changed`, `Ignored`, and any event a later tilefab version adds: nothing to do.
             _ => {}
         }

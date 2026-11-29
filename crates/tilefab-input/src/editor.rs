@@ -170,6 +170,9 @@ pub enum EditorEvent {
     },
     /// Ctrl+D on an empty line.
     Eof,
+    /// Ctrl+L: the host should clear the screen and redraw the prompt at the top
+    /// (`Terminal::clear_screen`). The line is unchanged.
+    ClearScreen,
 }
 
 /// What the previous command was, for the commands whose effect depends on it.
@@ -773,6 +776,7 @@ impl LineEditor {
             }
             Command::Submit => self.submit(),
             Command::Interrupt => self.interrupt(),
+            Command::ClearScreen => EditorEvent::ClearScreen,
             Command::HistoryPrevious => self.recall(Recall::Older, true),
             Command::HistoryNext => self.recall(Recall::Newer, true),
             Command::HistoryPreviousAll => self.recall(Recall::Older, false),

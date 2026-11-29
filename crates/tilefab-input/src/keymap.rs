@@ -67,6 +67,9 @@ pub enum Command {
     Submit,
     /// Interrupt ([`crate::EditorEvent::Interrupt`]).
     Interrupt,
+    /// Ask the host to clear the screen ([`crate::EditorEvent::ClearScreen`]); the line is
+    /// unchanged.
+    ClearScreen,
     /// End of input on an empty line ([`crate::EditorEvent::Eof`]), otherwise
     /// [`Command::DeleteRight`].
     DeleteRightOrEof,
@@ -189,12 +192,12 @@ impl Keymap {
     #[must_use]
     pub fn emacs() -> Self {
         use Command::{
-            Abort, Cancel, CapitalizeWord, Complete, CompletePrevious, DeleteLeft, DeleteRight,
-            DeleteRightOrEof, DowncaseWord, ForwardSearch, HistoryFirst, HistoryLast, HistoryNext,
-            HistoryNextAll, HistoryPrevious, HistoryPreviousAll, Interrupt, KillBigWordLeft,
-            KillToEnd, KillToStart, KillWordLeft, KillWordRight, MoveEnd, MoveLeft, MoveRight,
-            MoveStart, MoveWordLeft, MoveWordRight, Redo, ReverseSearch, Submit, TransposeChars,
-            TransposeWords, Undo, UpcaseWord, Yank, YankPop,
+            Abort, Cancel, CapitalizeWord, ClearScreen, Complete, CompletePrevious, DeleteLeft,
+            DeleteRight, DeleteRightOrEof, DowncaseWord, ForwardSearch, HistoryFirst, HistoryLast,
+            HistoryNext, HistoryNextAll, HistoryPrevious, HistoryPreviousAll, Interrupt,
+            KillBigWordLeft, KillToEnd, KillToStart, KillWordLeft, KillWordRight, MoveEnd,
+            MoveLeft, MoveRight, MoveStart, MoveWordLeft, MoveWordRight, Redo, ReverseSearch,
+            Submit, TransposeChars, TransposeWords, Undo, UpcaseWord, Yank, YankPop,
         };
         use KeyCode::{
             BackTab, Backspace, Char, Delete, Down, End, Enter, Esc, Home, Left, Right, Tab, Up,
@@ -207,6 +210,7 @@ impl Keymap {
             (Char('j'), CTRL, Submit),
             (Char('m'), CTRL, Submit),
             (Char('c'), CTRL, Interrupt),
+            (Char('l'), CTRL, ClearScreen),
             (Char('d'), CTRL, DeleteRightOrEof),
             (Left, NONE, MoveLeft),
             (Char('b'), CTRL, MoveLeft),
