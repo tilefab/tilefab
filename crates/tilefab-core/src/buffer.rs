@@ -59,6 +59,59 @@ pub fn str_width(text: &str) -> usize {
     text.graphemes(true).map(grapheme_width).sum()
 }
 
+/// One user-perceived character of a text (an extended grapheme cluster), as
+/// [`graphemes`] yields it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grapheme<'a> {
+    /// The cluster itself.
+    pub text: &'a str,
+    /// Byte offset of its start in the measured text.
+    pub start: usize,
+    /// Its width in terminal columns, as [`grapheme_width`] computes it (0 for a cluster
+    /// containing a control character).
+    pub width: usize,
+}
+
+impl Grapheme<'_> {
+    /// Byte offset just past its end: `start + text.len()`.
+    #[must_use]
+    pub const fn end(&self) -> usize {
+        self.start + self.text.len()
+    }
+}
+
+/// The extended grapheme clusters of `text`, in order, with their byte offsets and widths.
+///
+/// This is the segmentation [`Buffer::set_string`] and [`wrap`](crate::wrap) use, so what
+/// is measured with it is what tilefab draws: the widths add up to [`str_width`] of
+/// `text`, and the clusters are contiguous and cover all of `text`.
+///
+/// ```
+/// use tilefab_core::{graphemes, str_width};
+///
+/// let text = "ae\u{301}日👩\u{200d}👧|";
+/// let parts: Vec<_> = graphemes(text).map(|g| (g.text, g.start, g.width)).collect();
+/// assert_eq!(
+///     parts,
+///     [
+///         ("a", 0, 1),
+///         ("e\u{301}", 1, 1),
+///         ("日", 4, 2),
+///         ("👩\u{200d}👧", 7, 2),
+///         ("|", 18, 1),
+///     ]
+/// );
+/// assert_eq!(graphemes(text).map(|g| g.width).sum::<usize>(), str_width(text));
+/// assert_eq!(str_width("日本"), 4);
+/// ```
+pub fn graphemes(text: &str) -> impl DoubleEndedIterator<Item = Grapheme<'_>> + '_ {
+    text.grapheme_indices(true).map(|(start, text)| Grapheme {
+        text,
+        start,
+        width: grapheme_width(text),
+    })
+}
+
 /// `area` clipped like [`Rect::new`]: its right and bottom edges do not exceed `u16::MAX`,
 /// so that every cell has coordinates.
 fn clipped(area: Rect) -> Rect {
@@ -703,6 +756,36 @@ mod tests {
                 proptest::prop_assert_eq!(cell.width(), measured(cell), "{:?}", cell);
             }
         }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn graphemes_cover_the_text_and_add_up_to_its_width(
+            text in "[a ~\t\u{7f}\u{1b}\u{301}\u{200d}é界😀👨👩\u{fe0f}\u{1f3fb}\u{a0}\u{ad}\r\n]{0,12}",
+        ) {
+            let mut next = 0;
+            let mut width = 0;
+            for grapheme in graphemes(&text) {
+                proptest::prop_assert_eq!(grapheme.start, next);
+                proptest::prop_assert_eq!(&text[grapheme.start..grapheme.end()], grapheme.text);
+                proptest::prop_assert!(!grapheme.text.is_empty());
+                next = grapheme.end();
+                width += grapheme.width;
+            }
+            proptest::prop_assert_eq!(next, text.len());
+            proptest::prop_assert_eq!(width, str_width(&text));
+            let forward: Vec<_> = graphemes(&text).collect();
+            let mut backward: Vec<_> = graphemes(&text).rev().collect();
+            backward.reverse();
+            proptest::prop_assert_eq!(forward, backward);
+        }
+    }
+
+    #[test]
+    fn a_control_character_is_a_zero_width_grapheme() {
+        let parts: Vec<_> = graphemes("a\tb").map(|g| (g.text, g.width)).collect();
+        assert_eq!(parts, [("a", 1), ("\t", 0), ("b", 1)]);
+        assert_eq!(graphemes("").count(), 0);
     }
 
     #[test]

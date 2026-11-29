@@ -17,12 +17,8 @@ license = "MIT"
 repository = "https://github.com/tilefab/tilefab"
 keywords = ["tui", "terminal", "crossterm", "inline", "viewport"]
 categories = ["command-line-interface"]
-# Not on crates.io yet: remove this line for the first release, and turn the
-# `cargo install --path apps/widget-demo` of the READMEs back into `cargo install widget-demo`.
-# Every crate is published (crates.io needs the dependencies of `tilefab` in the registry),
-# but only `tilefab` is the public entry point; the `tilefab-*` crates say so in their README.
-# The packaging step of tools/ci.sh rewrites this exact line in a copy: remove that copy too.
-publish = false
+# Only `tilefab` inherits them: the `tilefab-*` crates are internal layers, kept out of the
+# crates.io search results, and the demo has its own.
 
 [workspace.dependencies]
 # The workspace crates. With a version, so that each one can be published on its own.

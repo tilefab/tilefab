@@ -29,9 +29,9 @@ pub mod guide {
 pub use crossterm;
 
 pub use tilefab_core::{
-    Alignment, Buffer, Cell, Color, Constraint, Direction, Layout, Line, Margin, Modifier,
-    Position, Rect, Size, Span, StatefulWidget, Style, Stylize, Text, Widget, convert,
-    grapheme_width, str_width, wrap,
+    Alignment, Buffer, Cell, Color, Constraint, Direction, Grapheme, Layout, Line, Margin,
+    Modifier, Position, Rect, Size, Span, StatefulWidget, Style, Stylize, Text, Widget, convert,
+    grapheme_width, graphemes, str_width, wrap,
 };
 #[cfg(feature = "input")]
 pub use tilefab_input::{

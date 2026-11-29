@@ -58,7 +58,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `init_inline` sets the terminal up and restores it on drop, `insert_line` prints above the
-viewport, `draw` writes the frame. The [quickstart](https://github.com/tilefab/tilefab/blob/main/crates/tilefab/QUICKSTART.md)
+viewport, `draw` writes the frame. The string `"N B0 I B0 P"` is the composition of the row,
+one token per component: `N` a name, `B0` the barrier (separator) number 0, `I` the
+illustration of the progress (a bar), `P` the percentage. The guide lists every token. The [quickstart](https://github.com/tilefab/tilefab/blob/main/crates/tilefab/QUICKSTART.md)
 explains each line.
 
 ## Features
@@ -71,6 +73,21 @@ explains each line.
   percentage), laid out again at every frame to fit the terminal width.
 - **`LineEditor`**: a readline-style prompt with history, hints and completion.
 - Fullscreen mode too, a test backend, and no `unsafe` code.
+
+## Compared to other crates
+
+- **indicatif** draws progress bars and prints lines above them. tilefab draws any widget in
+  the viewport (several rows, a status line, a prompt), changes its height at every frame, and
+  sends the printed lines and the redraw in one synchronized write.
+- **ratatui** is a complete widget toolkit, built mainly for fullscreen applications; the
+  height of its inline viewport is chosen when the terminal is created. tilefab has few
+  widgets, and an inline viewport whose height follows the content at every frame.
+- **rustyline** and **reedline** are line readers: a call reads one line. tilefab's
+  `LineEditor` is a widget, fed key by key by the application's own event loop, and drawn in
+  the same frame as the progress bars and the status rows.
+
+tilefab fits a command-line program with live status below its output; for a fullscreen
+application with tables, lists and charts, ratatui is the better choice.
 
 ## Documentation
 
@@ -93,7 +110,8 @@ explains each line.
 separate dependency, so that both versions match. The `tilefab-*` crates are its internal
 layers: depend on `tilefab` only.
 
-Minimum supported Rust version: 1.88.
+Minimum supported Rust version: 1.88. Tested on Linux and macOS terminals; on Windows, it is
+built and tested in CI but not tried in a real terminal yet.
 
 ## License
 

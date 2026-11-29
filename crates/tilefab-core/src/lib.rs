@@ -15,7 +15,7 @@ pub mod text;
 pub mod widget;
 pub mod wrap;
 
-pub use buffer::{Buffer, Cell, grapheme_width, str_width};
+pub use buffer::{Buffer, Cell, Grapheme, grapheme_width, graphemes, str_width};
 pub use layout::{Constraint, Direction, Layout, Margin, Position, Rect, Size};
 pub use style::{Color, Modifier, Style};
 pub use text::{Alignment, Line, Span, Stylize, Text};

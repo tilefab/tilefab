@@ -23,9 +23,6 @@ Add the library to a project:
 cargo add tilefab
 ```
 
-> tilefab is not on crates.io yet. Until its first release:
-> `cargo add tilefab --git https://github.com/tilefab/tilefab`.
-
 A complete program: a progress bar at the bottom of the terminal, log lines above it.
 
 ```rust,no_run
