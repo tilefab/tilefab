@@ -12,7 +12,8 @@ Scenarios:
     with 143; a second SIGTERM 1.5 s later, during a deliberately slow shutdown, exits with
     143 within 1 s, cooked mode restored; two SIGTERM sent together do not force the exit;
     SIGHUP (twice) and closing the pty let the slow shutdown complete, and the process
-    exits with 129 without hanging.
+    exits with 129 without hanging; a SIGTERM after `finish`, while the program sleeps,
+    ends it at once with 143.
 
 Usage:
 
@@ -143,6 +144,18 @@ def scenario_signals(rows: int, cols: int, prefill: int) -> list:
     code = term.wait_exit(6.0)
     check.ok(code == 129, "exit code %r after SIGHUP, expected 129" % code)
     check.ok("bye" in term.all_text(), "SIGHUP: the shutdown was cut short")
+    term.close()
+
+    # After `finish`: the program sleeps 5 s; a SIGTERM ends it at once.
+    term = launch(rows, cols, prefill, quiet, {"TILEFAB_SESSION_SLEEP_AFTER": "5000"})
+    term.send("quit\r")
+    check.ok(term.wait_for("sleeping 5000 ms"), "the program did not reach its sleep after finish")
+    os.kill(term.pid, signal.SIGTERM)
+    start = time.monotonic()
+    code = term.wait_exit(3.0)
+    elapsed = time.monotonic() - start
+    check.ok(code == 143, "exit code %r after a SIGTERM following finish, expected 143" % code)
+    check.ok(elapsed < 1.0, "SIGTERM after finish took %.2f s" % elapsed)
     term.close()
 
     # Closing the pty: the terminal is gone, the program must still exit, with 129.

@@ -9,7 +9,9 @@
 //! Commands: `clear`, `quit`; any other line is echoed back. Ctrl+C, Ctrl+D and the resizes
 //! are reported. With the `signals` feature, SIGTERM and SIGHUP end it through the same
 //! shutdown, and it exits with the signal's code. `TILEFAB_SESSION_SLOW_EXIT=<ms>` makes the
-//! shutdown after a signal take that long (to try a second signal). The pty checks of
+//! shutdown after a signal take that long (to try a second signal), and
+//! `TILEFAB_SESSION_SLEEP_AFTER=<ms>` makes the program wait that long after the session (a
+//! signal then ends it at once). The pty checks of
 //! `tools/check_session.py` drive it.
 
 use std::io::{self, Write};
@@ -93,6 +95,14 @@ async fn run(quiet: bool) -> io::Result<Option<i32>> {
         }
     }
     let finished = session.finish(Some("\x1b[1mbye\x1b[0m")).await;
+    if let Some(ms) = std::env::var("TILEFAB_SESSION_SLEEP_AFTER")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+    {
+        let _ = writeln!(io::stdout(), "sleeping {ms} ms after the session");
+        // A tokio sleep: the signal listener runs on this runtime's only thread.
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
     // Ended by a signal: the terminal may be gone (SIGHUP), report and keep its exit code.
     match (finished, exit_code) {
         (Err(error), Some(_)) => {

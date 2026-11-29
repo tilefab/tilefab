@@ -420,17 +420,12 @@ impl<S: Screen> Owner<S> {
         if !late.is_empty() {
             let _ = self.shared.write_after_close(&late);
         }
-        // 6. The signal listener.
+        // 6. The signal listener keeps running: from now on a signal ends the process (tokio
+        // never gives a signal back its default action once it is handled).
         #[cfg(feature = "signals")]
-        if let Some(task) = self
-            .shared
-            .signal_task
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
-            task.abort();
-        }
+        self.shared
+            .signals_exit
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         // 7. The first error, if any.
         match (self.error.take(), finished) {
             (Some(error), _) | (None, Err(error)) => Err(error),
