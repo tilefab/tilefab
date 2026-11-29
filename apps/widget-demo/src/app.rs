@@ -63,6 +63,8 @@ pub enum Command {
     List,
     /// Set the composition of the tasks started next; `None`: show the current one.
     Compose(Option<String>),
+    /// Clear the screen; the prompt goes to the top row.
+    Clear,
     Help,
     Quit,
     /// Hidden command for testing terminal restoration. Debug builds only
@@ -139,6 +141,7 @@ enum Kind {
     Start,
     List,
     Compose,
+    Clear,
     Help,
     Quit,
 }
@@ -172,6 +175,12 @@ const COMMANDS: &[CommandSpec] = &[
         usage: "compose [\"<composition>\"]",
         description: "choose how new tasks are drawn",
         kind: Kind::Compose,
+    },
+    CommandSpec {
+        name: "clear",
+        usage: "clear",
+        description: "clear the screen",
+        kind: Kind::Clear,
     },
     CommandSpec {
         name: "help",
@@ -229,6 +238,7 @@ impl Command {
             Kind::Compose => quoted(rest)
                 .map(|composition| Self::Compose(Some(composition.to_string())))
                 .map_err(CommandError::Quotes),
+            Kind::Clear => Ok(Self::Clear),
             Kind::Help => Ok(Self::Help),
             Kind::Quit => Ok(Self::Quit),
         }
@@ -416,6 +426,8 @@ pub struct App {
     pub wrapped: Vec<Line<'static>>,
     /// Composition given to the tasks started next (`compose`).
     pub composition: String,
+    /// `clear` was entered: the main loop clears the screen after queuing the output.
+    pub clear_requested: bool,
     pub should_quit: bool,
     /// Sender given to tasks so they can report progress.
     tx: Sender<AppEvent>,
@@ -432,6 +444,7 @@ impl App {
             dropped_output: 0,
             wrapped: Vec::new(),
             composition: line::DEFAULT_COMPOSITION.to_string(),
+            clear_requested: false,
             should_quit: false,
             tx,
             next_id: 1,
@@ -553,6 +566,7 @@ impl App {
             Ok(Command::List) => self.list_tasks(),
             Ok(Command::Compose(None)) => info!("composition: \"{}\"", self.composition),
             Ok(Command::Compose(Some(composition))) => self.compose(composition),
+            Ok(Command::Clear) => self.clear_requested = true,
             Ok(Command::Help) => info!("{}", Command::help()),
             Ok(Command::Quit) => self.should_quit = true,
             #[cfg(debug_assertions)]
@@ -665,6 +679,7 @@ mod tests {
     fn parse_simple_commands() {
         assert_eq!(Command::parse("list"), Ok(Command::List));
         assert_eq!(Command::parse("help"), Ok(Command::Help));
+        assert_eq!(Command::parse("clear"), Ok(Command::Clear));
         assert_eq!(Command::parse("quit"), Ok(Command::Quit));
         assert_eq!(Command::parse("exit"), Ok(Command::Quit));
     }
@@ -936,7 +951,7 @@ mod tests {
             names(""),
             (
                 0,
-                vec!["start", "list", "compose", "help", "quit", "exit"]
+                vec!["start", "list", "compose", "clear", "help", "quit", "exit"]
                     .into_iter()
                     .map(String::from)
                     .collect()
@@ -1110,7 +1125,7 @@ mod tests {
         assert_eq!(
             logs,
             [
-                "[INFO] commands: start, list, compose, help, quit, exit",
+                "[INFO] commands: start, list, compose, clear, help, quit, exit",
                 "  start <name> [\"<composition>\"]",
                 "  compose [\"<composition>\"]",
                 "  quit, exit (or Ctrl+C, Ctrl+D to quit)",

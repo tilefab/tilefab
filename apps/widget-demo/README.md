@@ -61,6 +61,7 @@ Keys typed while it waits are echoed by the terminal but not read: stdin is the 
 | `start <name> "<composition>"` | the same, with a composition for this task only (the current one does not change) |
 | `list` | logs the running tasks and their progress |
 | `compose "<composition>"` | sets the composition of the tasks started next, for instance `compose "N B0 P B0 L"`; the composition goes between double quotes. An invalid composition is an ERROR and the current one is kept; a composition wider than 80 columns gives a WARN. Without an argument, shows the current composition. Each task keeps the composition it started with |
+| `clear` | clears the screen; the prompt goes to the top row (the terminal history is kept) |
 | `help` | logs the list of commands |
 | `quit`, `exit`, Ctrl+C, Ctrl+D (on an empty line) | clean exit |
 

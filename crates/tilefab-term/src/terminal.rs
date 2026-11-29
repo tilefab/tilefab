@@ -200,6 +200,9 @@ pub struct Terminal<W: Write> {
     pending_overflowed: bool,
     /// Rows dropped by the limits since the last `take_dropped_rows`.
     dropped_rows: usize,
+    /// A `clear_screen` waiting for the next `draw` (inline mode): the number of pending rows
+    /// queued before it, written before the screen is erased.
+    clear_requested: Option<usize>,
     /// True after a frame interrupted by a write error or a panic: what the terminal shows
     /// no longer matches `previous`, so the next `draw` starts over as after a resize (clear,
     /// then redraw everything).
@@ -255,6 +258,7 @@ impl<W: Write> Terminal<W> {
                     pending_width: 0,
                     pending_overflowed: false,
                     dropped_rows: 0,
+                    clear_requested: None,
                     damaged: false,
                     next: Buffer::empty(Rect::default()),
                     model: Buffer::empty(Rect::default()),
@@ -300,6 +304,7 @@ impl<W: Write> Terminal<W> {
                     pending_width: 0,
                     pending_overflowed: false,
                     dropped_rows: 0,
+                    clear_requested: None,
                     damaged: false,
                     next: Buffer::empty(Rect::default()),
                     model: Buffer::empty(Rect::default()),
@@ -454,6 +459,26 @@ impl<W: Write> Terminal<W> {
         self.limit_pending();
     }
 
+    /// Queue a clear of the visible screen. On the next `draw`, the rows already pending are
+    /// written first, then the screen is erased (`ESC[2J`), the viewport moves to the top row,
+    /// and the whole viewport is drawn again; rows queued after this call appear below the
+    /// cleared top, above the viewport. Rows already printed stay in the terminal history:
+    /// the scrollback is not erased.
+    ///
+    /// Writes nothing until `draw`, and the erase is part of the same synchronized update as
+    /// the redraw, so the screen never shows the empty state alone. Afterwards the inline
+    /// viewport grows downwards from the top row as rows are inserted above it, until it
+    /// reaches the bottom of the screen; then the usual bottom-anchored rules apply. While the
+    /// rows queued before the call find no room on screen (a viewport filling the screen),
+    /// the clear waits with them. Fullscreen: the next `draw` clears the screen and draws
+    /// everything again, like [`clear`](Self::clear).
+    pub fn clear_screen(&mut self) {
+        match self.viewport {
+            Viewport::Fullscreen => self.damaged = true,
+            Viewport::Inline(_) => self.clear_requested = Some(self.pending_rows()),
+        }
+    }
+
     /// Rows currently waiting to be written above the viewport by the next `draw`.
     #[must_use]
     pub fn pending_rows(&self) -> usize {
@@ -558,6 +583,9 @@ impl<W: Write> Terminal<W> {
         let dropped = lines - MAX_PENDING_LINES;
         self.pending.drain(..dropped * self.pending_width);
         self.dropped_rows = self.dropped_rows.saturating_add(dropped);
+        if let Some(before) = &mut self.clear_requested {
+            *before = before.saturating_sub(dropped);
+        }
         if !self.pending_overflowed {
             self.pending_overflowed = true;
             tracing::warn!(
@@ -697,16 +725,24 @@ impl<W: Write> Terminal<W> {
         let taken = screen.width > 0 && per_chunk > 0;
         let row_width = self.pending_width.max(1);
         let chunk_cells = per_chunk.max(1) * row_width;
+        // A clear of the screen waits while the rows queued before it cannot be written.
+        let clear_before = self
+            .clear_requested
+            .filter(|&before| screen.width > 0 && (before == 0 || taken))
+            .map(|before| (before * row_width).min(if taken { self.pending.len() } else { 0 }));
 
         // Render before writing anything, and before taking the pending lines (see `draw`):
         // a panic of `render` leaves no byte queued, that the writer would send after the
         // panic report, and keeps every pending line. The frame is rendered where the
         // viewport will be once the lines are applied.
         let rows: &[Cell] = if taken { &self.pending } else { &[] };
-        let frame_area = final_area(
+        let frame_area = frame_area(
             screen,
             area,
-            chunk_lines(rows, chunk_cells, row_width),
+            rows,
+            clear_before,
+            chunk_cells,
+            row_width,
             new_height,
         );
         let mut replaced = false;
@@ -740,14 +776,26 @@ impl<W: Write> Terminal<W> {
             Vec::new()
         };
         let mut applied = 0;
-        let result = self.commit_rows(
-            &rows,
-            row_width,
-            chunk_cells,
-            new_height,
-            frame,
-            &mut applied,
-        );
+        let result = match clear_before {
+            Some(before_cells) => self.commit_clearing(
+                &rows,
+                before_cells,
+                row_width,
+                chunk_cells,
+                new_height,
+                frame,
+                &mut applied,
+            ),
+            None => self.commit_rows(
+                &rows,
+                row_width,
+                chunk_cells,
+                new_height,
+                frame,
+                false,
+                &mut applied,
+            ),
+        };
         if taken {
             if result.is_err() {
                 // The chunks not committed in full may not have reached the screen: queue
@@ -766,10 +814,54 @@ impl<W: Write> Terminal<W> {
         Ok(replaced)
     }
 
+    /// The commit of a frame with a [`clear_screen`](Self::clear_screen): the first
+    /// `before_cells` cells of `rows` (the rows queued before it), then the erase, then the
+    /// other rows and `frame` as in [`commit_rows`](Self::commit_rows).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the state of one frame, shared with `commit_rows`"
+    )]
+    fn commit_clearing(
+        &mut self,
+        rows: &[Cell],
+        before_cells: usize,
+        row_width: usize,
+        chunk_cells: usize,
+        new_height: u16,
+        frame: Option<RenderedFrame>,
+        applied: &mut usize,
+    ) -> io::Result<()> {
+        let (before, after) = rows.split_at(before_cells);
+        for chunk in before.chunks(chunk_cells) {
+            self.commit(chunk, row_width, new_height, false)?;
+            *applied += chunk.len();
+        }
+        self.backend.set_cursor_position(0, 0)?;
+        self.backend.clear(ClearType::All)?;
+        self.clear_requested = None;
+        self.area = Rect::new(0, 0, self.screen.width, self.area.height);
+        // The screen is blank: the next diff writes the whole viewport.
+        self.previous.reset_to(self.area);
+        self.cursor_row = 0;
+        self.commit_rows(
+            after,
+            row_width,
+            chunk_cells,
+            new_height,
+            frame,
+            true,
+            applied,
+        )
+    }
+
     /// Commit `rows` in chunks of `chunk_cells` cells, the last one with `frame`, already
-    /// rendered in `next` (`None`: not rendered, nothing to draw), then place the cursor.
-    /// `applied` counts the cells of the chunks committed in full, for the caller to queue
-    /// the others again after an error.
+    /// rendered in `next` (`None`: not rendered, nothing to draw), then place the cursor
+    /// (`moved`: the real cursor already moved in this frame). `applied` counts the cells of
+    /// the chunks committed in full, for the caller to queue the others again after an error.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the state of one frame, computed by `draw_inline`"
+    )]
     fn commit_rows(
         &mut self,
         rows: &[Cell],
@@ -777,6 +869,7 @@ impl<W: Write> Terminal<W> {
         chunk_cells: usize,
         new_height: u16,
         frame: Option<RenderedFrame>,
+        mut moved: bool,
         applied: &mut usize,
     ) -> io::Result<()> {
         // The last chunk is applied with the frame; the earlier ones, in order, before it.
@@ -786,7 +879,6 @@ impl<W: Write> Terminal<W> {
         // Did any chunk move the real cursor? (With several chunks, the last one always
         // scrolls and reports a move anyway: `cargo mutants` sees `|=` → `&=` survive, but
         // the accumulation keeps this correct without relying on that.)
-        let mut moved = false;
         for chunk in chunks {
             moved |= self.commit(chunk, row_width, new_height, false)?;
             *applied += chunk.len();
@@ -1186,6 +1278,43 @@ fn final_area(
         if last {
             return Some(Rect::new(0, top, screen.width, new_height));
         }
+    }
+}
+
+/// The area the frame of `draw_inline` is rendered at: [`final_area`] after the commit of
+/// `rows` from `area`, or, with a clear of the screen (`clear_before`: the cells of the rows
+/// queued before it), after those rows, the erase, then the other rows from the top row.
+fn frame_area(
+    screen: Size,
+    area: Rect,
+    rows: &[Cell],
+    clear_before: Option<usize>,
+    chunk_cells: usize,
+    row_width: usize,
+    new_height: u16,
+) -> Option<Rect> {
+    match clear_before {
+        // The rows queued before the clear are written, then the viewport (as tall as they
+        // left it) goes to the top row, and the frame comes after the others.
+        Some(before_cells) => {
+            let height = if before_cells > 0 {
+                new_height
+            } else {
+                area.height
+            };
+            final_area(
+                screen,
+                Rect::new(0, 0, screen.width, height),
+                chunk_lines(&rows[before_cells..], chunk_cells, row_width),
+                new_height,
+            )
+        }
+        None => final_area(
+            screen,
+            area,
+            chunk_lines(rows, chunk_cells, row_width),
+            new_height,
+        ),
     }
 }
 
@@ -1762,6 +1891,114 @@ mod tests {
         assert_eq!(term.insert_rows(&mut queue), 0);
         term.insert_lines(["a", "b"]);
         assert_eq!(term.take_dropped_rows(), 2);
+    }
+
+    /// Draw `text` on the first row of the viewport.
+    fn draw_text(term: &mut Terminal<Vec<u8>>, text: &str) {
+        term.draw(|frame| {
+            let area = frame.area();
+            frame
+                .buffer_mut()
+                .set_string(area.x, area.y, text, Style::new());
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn clear_screen_writes_the_pending_rows_then_erases_and_draws_at_the_top() {
+        for mode in [ScrollMode::Screen, ScrollMode::Region, ScrollMode::Fallback] {
+            let mut term = at_bottom(mode, 10, 2);
+            insert_numbered(&mut term, 100, 3);
+            term.clear_screen();
+            assert!(take(&mut term).is_empty(), "{mode:?}: written before draw");
+            draw_text(&mut term, "prompt");
+            let out = take(&mut term);
+            let erase = out
+                .find("\x1b[2J")
+                .unwrap_or_else(|| panic!("{mode:?}: no erase"));
+            assert!(
+                out.find("#102").is_some_and(|i| i < erase),
+                "{mode:?}: rows not written first"
+            );
+            let prompt = out.rfind("prompt").expect("viewport not drawn");
+            assert!(
+                prompt > erase,
+                "{mode:?}: viewport not redrawn after the erase"
+            );
+            assert_eq!(term.area().y, 0, "{mode:?}: viewport not at the top");
+            assert_eq!(term.pending_rows(), 0);
+            // The next frame only writes what changed.
+            draw_text(&mut term, "prompt");
+            let out = take(&mut term);
+            assert!(
+                !out.contains("prompt") && !out.contains("\x1b[2J"),
+                "{mode:?}: {out:?}"
+            );
+            draw_text(&mut term, "prompX");
+            let out = take(&mut term);
+            assert!(
+                out.contains('X') && !out.contains("promp"),
+                "{mode:?}: {out:?}"
+            );
+            // Further output grows the viewport downwards, then scrolls at the bottom.
+            insert_numbered(&mut term, 200, 3);
+            draw_text(&mut term, "prompt");
+            assert_eq!(term.area().y, 3, "{mode:?}");
+            insert_numbered(&mut term, 300, 10);
+            draw_text(&mut term, "prompt");
+            assert_eq!(
+                term.area().bottom(),
+                10,
+                "{mode:?}: not anchored at the bottom"
+            );
+        }
+    }
+
+    #[test]
+    fn rows_queued_after_clear_screen_appear_below_the_top() {
+        let mut term = at_bottom(ScrollMode::Screen, 10, 1);
+        term.clear_screen();
+        insert_numbered(&mut term, 100, 2);
+        draw_text(&mut term, "prompt");
+        let out = take(&mut term);
+        let erase = out.find("\x1b[2J").expect("no erase");
+        assert!(out.rfind("#100").is_some_and(|i| i > erase), "{out:?}");
+        assert_eq!(term.area().y, 2, "two rows above the viewport");
+    }
+
+    #[test]
+    fn clear_screen_waits_while_the_rows_before_it_have_no_room() {
+        let mut term = inline_terminal(5, 5);
+        insert_numbered(&mut term, 0, 2);
+        term.clear_screen();
+        term.draw(|_| {}).unwrap();
+        assert!(
+            !take(&mut term).contains("\x1b[2J"),
+            "rows before the clear lost"
+        );
+        term.set_height(1);
+        term.draw(|_| {}).unwrap();
+        let out = take(&mut term);
+        let erase = out
+            .find("\x1b[2J")
+            .expect("clear not applied once there is room");
+        assert!(out.find("#1").is_some_and(|i| i < erase));
+        // Without rows before it, it is applied at once.
+        let mut term = inline_terminal(5, 5);
+        term.clear_screen();
+        term.draw(|_| {}).unwrap();
+        assert!(take(&mut term).contains("\x1b[2J"));
+    }
+
+    #[test]
+    fn clear_screen_in_fullscreen_redraws_everything() {
+        let mut term = terminal(10, 3);
+        draw_text(&mut term, "abc");
+        take(&mut term);
+        term.clear_screen();
+        draw_text(&mut term, "abc");
+        let out = take(&mut term);
+        assert!(out.contains("\x1b[2J") && out.contains("abc"), "{out:?}");
     }
 
     #[test]

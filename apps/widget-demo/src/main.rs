@@ -369,6 +369,10 @@ fn run<W: Write>(
 
         report_dropped_logs(&mut app, dropped_logs);
         queue_output(terminal, &mut app);
+        if std::mem::take(&mut app.clear_requested) {
+            // After the output queued so far: it is printed, then the screen is cleared.
+            terminal.clear_screen();
+        }
         terminal.set_height(ui::viewport_height(&app, terminal.area().width));
         terminal.draw(|frame| ui::draw(frame, &mut app))?;
         if app.should_quit {
