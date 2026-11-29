@@ -164,25 +164,18 @@ at a push: `tools/bump_version.sh` does the work, and needs
 1. Choose the level: in `0.x`, a breaking change needs `minor` (0.1 → 0.2), anything else
    `patch`; `major` gives 1.0.0. A warning of `cargo semver-checks` in CI already tells whether
    the changes since the last tag need more than a patch release.
-2. Describe the changes in the `[Unreleased]` section of `CHANGELOG.md`: the tool refuses to bump
-   without them.
-3. Run `tools/bump_version.sh patch` (or `minor`, `major`, `X.Y.Z`):
-   - on the branch of a change (any branch but `main`), it bumps in place, uncommitted changes
-     included, and commits nothing: commit the bump with the change, in the same pull request;
-   - from an up-to-date `main` with no uncommitted change, it creates a `release-X.Y.Z` branch
-     and commits the bump alone there.
-
-   Either way, it sets the version in the root `Cargo.toml` (`[workspace.package]` and
-   `[workspace.dependencies]`), `Cargo.lock` and `fuzz/Cargo.lock`, turns `[Unreleased]` into
-   `[X.Y.Z] - YYYY-MM-DD` with its comparison link (replacements in `[package.metadata.release]`
-   of `crates/tilefab/Cargo.toml`), updates the `tilefab = "X.Y"` snippets of the
-   documentation, and runs `tools/ci.sh` (where `cargo semver-checks` fails if the level is too
-   low). One bump per pull request: it refuses a branch whose version already differs from
-   `origin/main`.
-4. Push the branch, open the pull request, and merge it with a green CI.
-5. From the up-to-date `main`: `tools/bump_version.sh --tag` creates the annotated `vX.Y.Z` tag
-   and pushes it.
-6. To publish on crates.io: `cargo publish --workspace --dry-run`, then
+2. On the branch of the change, with its entries in the `[Unreleased]` section of
+   `CHANGELOG.md`: `tools/bump_version.sh patch` (or `minor`, `major`, `X.Y.Z`). It sets the
+   version in the root `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`),
+   `Cargo.lock` and `fuzz/Cargo.lock`, turns `[Unreleased]` into `[X.Y.Z] - YYYY-MM-DD` with its
+   comparison link (replacements in `[package.metadata.release]` of `crates/tilefab/Cargo.toml`),
+   and updates the `tilefab = "X.Y"` snippets of the documentation. It neither commits nor
+   creates a branch: commit the bump with the change.
+3. Push the branch, open the pull request, and merge it with a green CI (where
+   `cargo semver-checks` fails if the level is too low).
+4. From the up-to-date `main`: `tools/bump_version.sh --tag` creates the annotated `vX.Y.Z` tag
+   of the current version and pushes it.
+5. To publish on crates.io: `cargo publish --workspace --dry-run`, then
    `cargo publish --workspace`, which publishes the crates in the order of their dependencies.
 
 `widget-demo --version` shows the version and, in a checkout of the repository, the commit it
