@@ -7,7 +7,7 @@ resolver = "3"
 members = ["crates/*", "apps/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.94"
 edition = "2024"
 # Minimum supported Rust version: let chains (crates/tilefab/examples/inline.rs) and the
 # `backtrace` / `gimli` / `addr2line` dependencies of the demo need 1.88. Checked by the
@@ -22,12 +22,12 @@ categories = ["command-line-interface"]
 
 [workspace.dependencies]
 # The workspace crates. With a version, so that each one can be published on its own.
-tilefab = { path = "crates/tilefab", version = "0.1.0" }
-tilefab-term = { path = "crates/tilefab-term", version = "0.1.0" }
-tilefab-core = { path = "crates/tilefab-core", version = "0.1.0" }
-tilefab-input = { path = "crates/tilefab-input", version = "0.1.0" }
-tilefab-widget = { path = "crates/tilefab-widget", version = "0.1.0" }
-tilefab-session = { path = "crates/tilefab-session", version = "0.1.0" }
+tilefab = { path = "crates/tilefab", version = "0.1.94" }
+tilefab-term = { path = "crates/tilefab-term", version = "0.1.94" }
+tilefab-core = { path = "crates/tilefab-core", version = "0.1.94" }
+tilefab-input = { path = "crates/tilefab-input", version = "0.1.94" }
+tilefab-widget = { path = "crates/tilefab-widget", version = "0.1.94" }
+tilefab-session = { path = "crates/tilefab-session", version = "0.1.94" }
 
 color-eyre = "0.6.5"
 # Without the default `derive-more` feature: it pulls `derive_more`, whose proc-macro
