@@ -104,7 +104,11 @@ pub(crate) fn sanitize(
     if start > cursor || !buffer::is_boundary(line, start) {
         return None;
     }
-    let clean = |text: &str| -> String { text.chars().filter(|c| !c.is_control()).collect() };
+    let clean = |text: &str| -> String {
+        text.chars()
+            .filter(|&c| !tilefab_core::is_forbidden(c))
+            .collect()
+    };
     let mut seen = HashSet::new();
     let candidates: Vec<Candidate> = completions
         .candidates

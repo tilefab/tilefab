@@ -7,6 +7,7 @@
 
 use std::borrow::Cow;
 
+use super::filter::{is_forbidden, is_separator};
 use super::style::{Color, Modifier, Style};
 use super::text::{Line, Span, Text};
 
@@ -17,28 +18,20 @@ const BEL: char = '\u{7}';
 /// ST (String Terminator) as a C1 control.
 const ST: char = '\u{9c}';
 
-/// Bidi embeddings, overrides, isolates and marks: Unicode format characters (category
-/// `Cf`, not [`char::is_control`]) that change the display order of the text around them
-/// ("Trojan Source", CVE-2021-42574). They are never kept.
-fn is_bidi_control(c: char) -> bool {
-    matches!(
-        c,
-        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}'
-    )
-}
-
 impl Text<'static> {
     /// Parse `input` as text styled with SGR sequences (`ESC [ params m`).
     ///
-    /// Line breaks (`\n`, `\r\n`) split lines, as in [`Text::raw`]. Every other control
-    /// character and every other escape sequence (a CSI other than SGR, OSC, DCS, APC, PM,
-    /// SOS, C1 controls, a lone ESC) is removed, together with its payload; so are the bidi
-    /// controls (`U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+200E`, `U+200F`, `U+061C`). A
+    /// Line breaks (`\n`, `\r\n`, and the separators `U+2028`, `U+2029`) split lines, as in
+    /// [`Text::raw`]. Every other control character and every other escape sequence (a CSI
+    /// other than SGR, OSC, DCS, APC, PM, SOS, C1 controls, a lone ESC) is removed, together
+    /// with its payload; so are the bidi controls (`U+202A`–`U+202E`, `U+2066`–`U+2069`,
+    /// `U+200E`, `U+200F`, `U+061C`): see [`is_forbidden`](crate::is_forbidden). A
     /// sequence cut by the end of the input is dropped; a line break ends any sequence, so an
     /// unterminated one cannot swallow the next lines. It never fails.
     ///
-    /// The result therefore holds no character for which [`char::is_control`] is true, no
-    /// ESC and no bidi control: hostile input cannot reach the terminal through it.
+    /// The result therefore holds no character for which [`is_forbidden`](crate::is_forbidden)
+    /// is true (no control character, no ESC, no bidi control): hostile input cannot reach the
+    /// terminal through it.
     ///
     /// The styling carries across spans and lines of one call, and every call starts
     /// unstyled. Supported parameters: `0` (reset), `1`–`9` (bold, dim, italic, underlined,
@@ -153,12 +146,12 @@ impl Parser {
         while let Some(c) = chars.next() {
             match c {
                 ESC => self.escape(&mut chars),
-                '\n' if split => {
+                '\n' | '\u{2028}' | '\u{2029}' if split => {
                     let line = std::mem::take(&mut self.line).finish();
                     self.lines.push(line);
                 }
-                '\n' => self.line.push(' ', self.pen.style()),
-                c if c.is_control() || is_bidi_control(c) => {}
+                c if c == '\n' || is_separator(c) => self.line.push(' ', self.pen.style()),
+                c if is_forbidden(c) => {}
                 c => self.line.push(c, self.pen.style()),
             }
         }
@@ -176,7 +169,7 @@ impl Parser {
                 chars.next();
                 // A line break also ends it, and is kept: an unterminated string cannot
                 // swallow the lines after it.
-                while let Some(c) = chars.next_if(|&c| c != '\n') {
+                while let Some(c) = chars.next_if(|&c| c != '\n' && !is_separator(c)) {
                     match c {
                         BEL | ST => break,
                         ESC => {
@@ -556,11 +549,7 @@ mod tests {
         for line in &text.lines {
             for span in &line.spans {
                 for c in span.content.chars() {
-                    assert!(
-                        !c.is_control() && !is_bidi_control(c),
-                        "{c:?} in {:?}",
-                        span.content
-                    );
+                    assert!(!is_forbidden(c), "{c:?} in {:?}", span.content);
                 }
             }
         }
@@ -631,6 +620,24 @@ mod tests {
     }
 
     #[test]
+    fn the_separators_are_line_breaks() {
+        let lines = |input: &str| -> Vec<String> {
+            Text::from_ansi(input)
+                .lines
+                .iter()
+                .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+                .collect()
+        };
+        assert_eq!(lines("a\u{2028}b\u{2029}c"), ["a", "b", "c"]);
+        assert_eq!(
+            lines("a\x1b]0;x\u{2028}b"),
+            ["a", "b"],
+            "a separator ends a string"
+        );
+        assert_eq!(Line::from_ansi("a\u{2028}b").spans[0].content, "a b");
+    }
+
+    #[test]
     fn a_tracing_subscriber_line() {
         // What `tracing-subscriber`'s `fmt` layer writes with ANSI on: a dim timestamp, a
         // colored level, an italic target, bold field names.
@@ -655,7 +662,7 @@ mod tests {
 
     proptest::proptest! {
         #[test]
-        fn plain_text_is_unchanged(text in "[^\u{0}-\u{1f}\u{7f}-\u{9f}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{200e}\u{200f}\u{61c}]{0,40}") {
+        fn plain_text_is_unchanged(text in "[^\u{0}-\u{1f}\u{7f}-\u{9f}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{200e}\u{200f}\u{61c}\u{2028}\u{2029}]{0,40}") {
             let line = Line::from_ansi(&text);
             let shown: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
             proptest::prop_assert_eq!(shown, text.clone());

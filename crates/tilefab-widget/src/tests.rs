@@ -661,3 +661,24 @@ fn a_paint_over_a_symbol_a_date_and_a_time() {
     assert_eq!(cells(&buf, 0, 10), [cyan; 10]);
     assert_eq!(cells(&buf, 11, 16), [(Color::Red, Color::Reset, true); 5]);
 }
+
+/// The "Trojan Source" sample of CVE-2021-42574.
+const TROJAN: &str = "access\u{202E}\u{2066}// check\u{2069}\u{2066}";
+
+#[test]
+fn bidi_controls_never_reach_a_cell() {
+    // An entry: refused, like a control character.
+    let refused = LineWidget::builder("N").names([Entry::new(TROJAN)]).build();
+    assert!(
+        refused.is_err(),
+        "an entry with a bidi control was accepted"
+    );
+    // A log text: shown without them, its columns unchanged.
+    let mut widget = LineWidget::builder("L").build().unwrap();
+    widget.set_log(TROJAN);
+    let buf = draw(&widget, 30);
+    for cell in buf.content() {
+        assert!(!cell.symbol().chars().any(tilefab_core::is_forbidden));
+    }
+    assert_eq!(buf.lines()[0].trim_end(), "access// check");
+}

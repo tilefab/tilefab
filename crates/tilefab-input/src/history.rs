@@ -55,7 +55,8 @@ impl History {
     /// that a crash loses nothing and the appends of two instances never corrupt each other).
     ///
     /// Format: UTF-8, one entry per line. Lines that are not valid UTF-8 or that contain a
-    /// control character are skipped; duplicates are removed (the latest is kept), then
+    /// control character or a bidi control ([`tilefab_core::is_forbidden`]) are skipped, so
+    /// that a crafted file cannot inject them; duplicates are removed (the latest is kept), then
     /// the last `capacity` entries are kept. Only the last 16 MiB of the file are
     /// read. When the file holds more than twice the capacity, or more than 16 MiB,
     /// it is rewritten: through a new temporary file in the same directory (created with a
@@ -149,10 +150,14 @@ impl History {
     }
 
     /// Add `line` as the newest entry; an older identical entry is removed. Empty and
-    /// whitespace-only lines, and lines with a control character, are not recorded.
+    /// whitespace-only lines, and lines with a control character or a bidi control
+    /// ([`tilefab_core::is_forbidden`]), are not recorded.
     /// Return true if the line was recorded.
     pub fn add(&mut self, line: &str) -> bool {
-        if line.trim().is_empty() || line.chars().any(char::is_control) || self.capacity == 0 {
+        if line.trim().is_empty()
+            || line.chars().any(tilefab_core::is_forbidden)
+            || self.capacity == 0
+        {
             return false;
         }
         self.entries.retain(|entry| entry != line);
@@ -262,7 +267,7 @@ fn newest_entries(text: &[u8], capacity: usize, older: Vec<String>) -> (Vec<Stri
     let valid = lines().rev().filter_map(|raw| {
         std::str::from_utf8(raw)
             .ok()
-            .filter(|line| !line.chars().any(char::is_control) && !line.trim().is_empty())
+            .filter(|line| !line.chars().any(tilefab_core::is_forbidden) && !line.trim().is_empty())
     });
     let mut seen = HashSet::new();
     let mut kept: Vec<String> = valid
@@ -442,6 +447,22 @@ mod tests {
         assert_eq!((history.get(0), history.get(2)), (Some("b"), None));
         let mut none = History::new(0);
         assert!(!none.add("a"));
+    }
+
+    #[test]
+    fn bidi_controls_are_neither_recorded_nor_loaded() {
+        let trojan = "access\u{202E}\u{2066}// check\u{2069}\u{2066}";
+        let mut history = History::new(10);
+        assert!(!history.add(trojan));
+        let dir = TempDir::new("history");
+        let path = dir.0.join("history");
+        fs::write(&path, format!("ls\n{trojan}\npwd\n")).unwrap();
+        let (history, error) = History::with_file(&path, 10);
+        assert!(error.is_none());
+        assert_eq!(
+            (history.len(), history.get(0), history.get(1)),
+            (2, Some("ls"), Some("pwd"))
+        );
     }
 
     #[test]

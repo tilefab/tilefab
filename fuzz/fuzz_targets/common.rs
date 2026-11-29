@@ -29,6 +29,12 @@ const PIECES: &[&str] = &[
     "  ",
     "ｗ",
     "\u{2028}",
+    "\u{2029}",
+    "\u{202e}",
+    "\u{2066}",
+    "\u{2069}",
+    "\u{200f}",
+    "\u{61c}",
 ];
 
 /// A piece of text: either arbitrary (valid UTF-8 from the fuzzer's bytes) or a tricky
@@ -78,8 +84,8 @@ pub fn check_buffer(buf: &Buffer) {
             }
             let symbol = cell.symbol();
             assert!(
-                !symbol.chars().any(char::is_control),
-                "control character in a cell at ({x}, {y}): {symbol:?}"
+                !symbol.chars().any(tilefab_core::is_forbidden),
+                "forbidden character in a cell at ({x}, {y}): {symbol:?}"
             );
             let width = cell.width();
             assert!(

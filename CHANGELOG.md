@@ -42,7 +42,16 @@ break the API).
   `EditorEvent::ClearScreen`, which the session turns into a clear of the screen;
   widget-demo too.
 
+- `is_unsafe_format` and `is_forbidden` (`tilefab-core`): the characters tilefab never shows.
+
 ### Changed
+
+- Bidi controls (embeddings, overrides, isolates, marks) and the line and paragraph
+  separators are filtered on every path to the screen, like control characters: cells and
+  `set_string` skip them (columns unchanged), the line widget's log drops them and its entries
+  refuse them, the line editor ignores them when typed, pasted or completed, the history
+  refuses them and skips them when loading a file; `Text::from_ansi` and pastes read the
+  separators as line breaks.
 
 - Ctrl+C abandons the line, readline-style: `EditorEvent::Interrupt { abandoned }` and
   `SessionEvent::Interrupted { abandoned }` carry the text that was on the line, which is

@@ -1050,9 +1050,13 @@ the viewport before scrolling, for terminals that handle the rest poorly. Choose
   `MAX_PENDING_LINES`, the oldest are dropped beyond that, and counted by `take_dropped_rows`)
   until the viewport shrinks. `insert_rows` never drops any: the rows stay in the
   application's queue.
-- **Escape sequences** in printed text never reach the terminal: a control character is drawn as
-  nothing, and `Text::from_ansi` keeps only SGR styling. Bidi controls are removed by
-  `from_ansi` only, not yet by the other paths (a `Line` built directly, the line editor).
+- **Escape sequences and bidi controls** never reach the terminal: a control character is drawn
+  as nothing, and `Text::from_ansi` keeps only SGR styling. The bidi controls (embeddings,
+  overrides, isolates and marks) and the line and paragraph separators are removed on every
+  path too (cells, widgets, the line editor and its history, `from_ansi`): `is_forbidden` is
+  the rule, and it cannot be turned off. Text that relies on explicit bidi controls (rare in a
+  terminal) is therefore shown in logical order. Other invisible characters (zero-width space,
+  word joiner, soft hyphen) are kept.
 - **`clear_screen`** erases the visible rows: the lines printed there are kept in the history
   by the terminals that save the screen before erasing (VTE), not by the others (xterm).
 - **Synchronized update** (mode 2026). Terminals that do not support it ignore it: a frame is

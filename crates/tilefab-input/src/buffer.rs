@@ -12,7 +12,8 @@ use unicode_segmentation::UnicodeSegmentation;
 ///
 /// Invariants, kept by every method:
 /// - `cursor` is on a grapheme boundary of `text` (0 and `text.len()` included);
-/// - `text` contains no control character ([`char::is_control`]);
+/// - `text` contains no forbidden character ([`tilefab_core::is_forbidden`]: controls, bidi
+///   controls);
 /// - `text.len()` is at most `max_len` bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LineBuffer {
@@ -141,8 +142,8 @@ pub(crate) fn sanitize(text: &str) -> String {
                 }
                 out.push(' ');
             }
-            '\n' | '\t' => out.push(' '),
-            c if c.is_control() => {}
+            '\n' | '\t' | '\u{2028}' | '\u{2029}' => out.push(' '),
+            c if tilefab_core::is_forbidden(c) => {}
             c => out.push(c),
         }
     }
@@ -425,6 +426,15 @@ mod tests {
         assert_eq!(sanitize("a\r\nb\rc\nd\te"), "a b c d e");
         assert_eq!(sanitize("\r\n\r\n"), "  ");
         assert_eq!(sanitize("x\u{0}\u{7f}\u{9b}y"), "xy");
+        assert_eq!(
+            sanitize("access\u{202E}\u{2066}// check\u{2069}\u{2066}"),
+            "access// check"
+        );
+        assert_eq!(
+            sanitize("a\u{2028}b\u{2029}c"),
+            "a b c",
+            "separators are line breaks"
+        );
     }
 
     #[test]

@@ -887,7 +887,7 @@ mod tests {
         );
         assert_eq!(
             error(LineWidget::builder("B0").barriers(entries(&["a\tb"]))).to_string(),
-            "entry 0 of the barriers list contains a control character"
+            "entry 0 of the barriers list contains a control character or a bidi control"
         );
         assert_eq!(
             Warning::WiderThanTarget {

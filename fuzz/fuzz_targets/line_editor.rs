@@ -1,6 +1,6 @@
 //! `LineEditor` with arbitrary commands, pastes, `set_value` calls and renders at any width:
 //! nothing panics, and the invariants of the editor proptest hold after each call (length at
-//! most `max_len`, no control character, cursor within the line); the rendered buffer keeps
+//! most `max_len`, no forbidden character (control, bidi control), cursor within the line); the rendered buffer keeps
 //! its invariants and the cursor it returns lies in the area.
 
 #![no_main]
@@ -97,8 +97,8 @@ fn check(editor: &LineEditor, max_len: usize) {
         "line longer than max_len: {value:?}"
     );
     assert!(
-        !value.chars().any(char::is_control),
-        "control character in {value:?}"
+        !value.chars().any(tilefab_core::is_forbidden),
+        "forbidden character in {value:?}"
     );
     let graphemes = unicode_segmentation::UnicodeSegmentation::graphemes(value, true).count();
     assert!(
