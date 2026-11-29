@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
-# Prepare a release, then tag it once merged (see "Releasing" in CONTRIBUTING.md):
+# Bump the version shared by every crate, or tag it (see "Releasing" in CONTRIBUTING.md):
 #
-#   tools/bump_version.sh patch|minor|major   # from an up-to-date main
+#   tools/bump_version.sh patch|minor|major   # in the work tree, on the current branch
 #   tools/bump_version.sh X.Y.Z               # same, with an explicit version
-#   tools/bump_version.sh --tag               # after the merge, from an up-to-date main
+#   tools/bump_version.sh --tag               # on main: tag the current version and push the tag
 #
-# The first form creates a `release-X.Y.Z` branch, where it bumps the version shared by every
-# crate (root Cargo.toml, `[workspace.package]` and `[workspace.dependencies]`, and Cargo.lock),
-# updates fuzz/Cargo.lock, turns the `[Unreleased]` section of CHANGELOG.md into
-# `[X.Y.Z] - date` (with its comparison link), updates the `tilefab = "X.Y"` snippets of the
-# documentation, runs tools/ci.sh, and commits. It neither pushes nor opens the pull request: the next commands are printed.
-# `--tag` creates the annotated `vX.Y.Z` tag on the merged release commit and pushes it.
-# Publishing on crates.io stays a separate step (`cargo publish --workspace`).
+# The bump sets the version in the root Cargo.toml (`[workspace.package]` and
+# `[workspace.dependencies]`), Cargo.lock and fuzz/Cargo.lock, turns the `[Unreleased]` section
+# of CHANGELOG.md into `[X.Y.Z] - date` (with its comparison link), and updates the
+# `tilefab = "X.Y"` snippets of the documentation. It neither commits nor creates a branch:
+# the changes are left in the work tree, to commit with the rest.
+#
+# `--tag` creates the annotated `vX.Y.Z` tag of the current version on an up-to-date main
+# (after the merge of the bump) and pushes it. Publishing on crates.io stays a separate step
+# (`cargo publish --workspace`).
 #
 # The level is a decision: in 0.x, a breaking change needs `minor` (0.1 → 0.2), anything else
-# `patch`. tools/ci.sh checks it with cargo-semver-checks against the last `v*` tag.
+# `patch`. tools/ci.sh (and so the CI) checks it with cargo-semver-checks against the last
+# `v*` tag.
 #
 # Requires cargo-release 1.1.7 (`cargo install --locked cargo-release@1.1.7`), for the version
 # bump and the CHANGELOG replacements (set in `[package.metadata.release]` of
-# crates/tilefab/Cargo.toml), and what tools/ci.sh requires.
+# crates/tilefab/Cargo.toml).
 
 set -euo pipefail
 
@@ -41,23 +44,6 @@ workspace_version() {
          in_package && /^version *=/ { gsub(/^[^"]*"|".*$/, ""); print; exit }' Cargo.toml
 }
 
-# Fail unless the work tree is clean and on `main`, at the same commit as `origin/main`.
-require_up_to_date_main() {
-    [[ -z "$(git status --porcelain)" ]] || die "the work tree has uncommitted changes"
-    [[ "$(git branch --show-current)" == "main" ]] || die "run it from main (git switch main)"
-    git fetch --quiet origin main
-    [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] ||
-        die "main is not at origin/main (git pull --ff-only)"
-}
-
-# Fail if the tag already exists, locally or on origin.
-require_new_tag() {
-    if git rev-parse --quiet --verify "refs/tags/$1" >/dev/null ||
-        [[ -n "$(git ls-remote --tags origin "refs/tags/$1")" ]]; then
-        die "tag $1 already exists"
-    fi
-}
-
 is_version() {
     [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
 }
@@ -74,14 +60,23 @@ version_gt() {
     return 1
 }
 
-tag_release() {
-    require_up_to_date_main
+# Fail if the tag already exists locally.
+require_new_tag() {
+    if git rev-parse --quiet --verify "refs/tags/$1" >/dev/null; then
+        die "tag $1 already exists"
+    fi
+}
+
+tag_version() {
+    [[ "$(git branch --show-current)" == "main" ]] || die "tag from main (git switch main)"
+    [[ -z "$(git status --porcelain)" ]] || die "the work tree has uncommitted changes"
+    git fetch --quiet --tags origin main
+    [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] ||
+        die "main is not at origin/main (git pull --ff-only)"
     local version tag
     version=$(workspace_version)
     tag="v$version"
     require_new_tag "$tag"
-    grep -q "^## \[$version\] - " CHANGELOG.md ||
-        die "CHANGELOG.md has no [$version] section: is the release pull request merged?"
     git tag -a "$tag" -m "tilefab $version"
     git push origin "$tag"
     cat <<EOF
@@ -92,11 +87,9 @@ Tagged and pushed $tag. To publish the crates on crates.io (cannot be undone):
 EOF
 }
 
-prepare_release() {
+bump_version() {
     command -v cargo-release >/dev/null 2>&1 ||
         die "cargo-release is not installed (cargo install --locked cargo-release@1.1.7)"
-    require_up_to_date_main
-
     local current new major minor patch
     current=$(workspace_version)
     is_version "$current" || die "unexpected workspace version: '$current'"
@@ -112,22 +105,21 @@ prepare_release() {
             ;;
     esac
     require_new_tag "v$new"
-    # Something to release: at least one non-blank line in `[Unreleased]`.
-    awk '/^## \[Unreleased\]$/ { in_section = 1; next }
-         /^## \[/ { in_section = 0 }
-         in_section && NF { found = 1 }
-         END { exit !found }' CHANGELOG.md ||
-        die "the [Unreleased] section of CHANGELOG.md is empty: nothing to release"
+    echo "==> $current → $new"
 
-    local branch="release-$new"
-    echo "==> $current → $new, on the new branch $branch"
-    git switch --quiet -c "$branch"
-    trap 'echo "error: release $new not prepared. To start over: git restore . && git switch main && git branch -D $branch" >&2' ERR
+    if ! awk '/^## \[Unreleased\]$/ { in_section = 1; next }
+              /^## \[/ { in_section = 0 }
+              in_section && NF { found = 1 }
+              END { exit !found }' CHANGELOG.md; then
+        echo "warning: the [Unreleased] section of CHANGELOG.md is empty: the [$new] section will be too" >&2
+    fi
 
-    # Its warnings are expected here: the branch is not pushed yet (`push target … doesn't
-    # exist`), and the replacements run on the uncommitted bump (`uncommitted changes`).
-    cargo release version "$new" --execute --no-confirm
-    cargo release replace --execute --no-confirm
+    # Its warnings are expected here: the branch may not be pushed yet (`push target … doesn't
+    # exist`), and the work tree has uncommitted changes (the bump itself, at least).
+    local branch
+    branch=$(git branch --show-current)
+    cargo release version "$new" --execute --no-confirm ${branch:+--allow-branch "$branch"}
+    cargo release replace --execute --no-confirm ${branch:+--allow-branch "$branch"}
     # The fuzz crate (fuzz/, outside the workspace) has its own Cargo.lock, which records the
     # versions of the workspace crates it depends on: update them, and nothing else.
     local fuzz_deps=() crate
@@ -143,38 +135,23 @@ prepare_release() {
     local old_req="${current%.*}" new_req="${new%.*}"
     if [[ "$old_req" != "$new_req" ]]; then
         local pattern="tilefab = (\{ *version = )?\"${old_req//./\\.}\""
-        local files
+        local files file
         files=$(git grep -l -E "$pattern" -- ':!CHANGELOG.md' ':!tools/bump_version.sh' || true)
         for file in $files; do
             sed -E -i.bak "s/(tilefab = (\{ *version = )?)\"${old_req//./\\.}\"/\1\"$new_req\"/g" "$file"
             rm "$file.bak"
             echo "    Updated $file (tilefab = \"$new_req\")"
         done
-        if git grep -n -E "$pattern" -- ':!CHANGELOG.md' ':!tools/bump_version.sh'; then
-            echo "error: the snippets above still name tilefab $old_req" >&2
-            false
-        fi
     fi
 
+    echo
     git diff --stat
-    echo "==> tools/ci.sh"
-    tools/ci.sh
-
-    git commit --quiet -am "release $new"
-    trap - ERR
-    cat <<EOF
-
-Release $new committed on $branch. Next:
-  git push -u origin $branch
-  gh pr create --fill
-then, once the pull request is merged with a green CI:
-  git switch main && git pull --ff-only && tools/bump_version.sh --tag
-EOF
+    echo "Version $new set in the work tree, not committed."
 }
 
 [[ $# -eq 1 ]] || usage
 case "$1" in
     -h | --help) usage ;;
-    --tag) tag_release ;;
-    *) prepare_release "$1" ;;
+    --tag) tag_version ;;
+    *) bump_version "$1" ;;
 esac
