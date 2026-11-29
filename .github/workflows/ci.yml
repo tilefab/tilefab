@@ -131,7 +131,7 @@ jobs:
 
       # The examples (`inline`, `panic_report`) and the binaries (`widget-demo`, `quickstart`).
       - name: Build the programs the scripts launch
-        run: cargo build --locked --examples && cargo build --locked
+        run: cargo build --locked --examples && cargo build --locked && cargo build --locked -p tilefab --example session --features signals
 
       # The Python of the runner, in a venv; the packages pinned with the hash of their wheel.
       - name: Install the Python packages of the pty scripts
@@ -148,3 +148,6 @@ jobs:
 
       - name: One-call setup (check_default_terminal.py)
         run: tools/.venv/bin/python tools/check_default_terminal.py
+
+      - name: Prompt session (check_session.py)
+        run: tools/.venv/bin/python tools/check_session.py

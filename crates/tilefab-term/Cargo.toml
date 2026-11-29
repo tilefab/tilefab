@@ -12,7 +12,8 @@ repository.workspace = true
 # (`Backend::with_fixed`…), and write access to the stream and the backend (`writer_mut`,
 # `Terminal::backend_mut`), which would bypass what `Terminal` knows of the screen. Enable it
 # in dev-dependencies only.
-testing = []
+# Also a small terminal emulator (`sim`, hidden), for the simulated session of tilefab-session.
+testing = ["dep:unicode-segmentation"]
 
 [dependencies]
 crossterm.workspace = true
@@ -20,6 +21,8 @@ tilefab-core.workspace = true
 # One warning, when the cursor position query fails after a resize; the application
 # chooses where it goes (or drops it) by installing a subscriber.
 tracing.workspace = true
+# The terminal emulator of the `testing` feature splits text into graphemes.
+unicode-segmentation = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

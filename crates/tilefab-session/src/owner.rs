@@ -1,0 +1,365 @@
+//! The owner thread: the only code that writes to the terminal. It takes every queued item
+//! at once, applies them in order, hands the output over without dropping any of it, and
+//! draws one frame per batch.
+
+use std::collections::VecDeque;
+use std::io::{self, Write};
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use tilefab_core::layout::Size;
+use tilefab_core::text::{Line, Span};
+use tilefab_core::wrap::wrap_lines;
+use tilefab_input::{EditorEvent, LineEditor};
+use tilefab_term::Terminal;
+use tokio::sync::{mpsc, oneshot};
+
+use crate::options::SessionEvent;
+use crate::shared::{Finish, Item, Shared, WriterState, copy_error, panicked};
+
+/// The terminal the owner thread draws on: the real one, or a simulated one (tests).
+pub(crate) trait Screen: Send + 'static {
+    /// Its stream.
+    type Writer: Write;
+
+    fn terminal(&mut self) -> &mut Terminal<Self::Writer>;
+
+    /// Give a simulated terminal its new size (a real one reads it from the system).
+    fn set_size(&mut self, _size: Size) {}
+
+    /// Clear the viewport and restore the terminal.
+    fn finish(self) -> io::Result<()>;
+}
+
+/// How long the shutdown waits for the keyboard thread to stop (it checks every 50 ms).
+const KEYBOARD_JOIN: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How long `finish` keeps printing what writers send meanwhile before making them wait.
+const DRAIN_TIME: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Output waiting for room above the viewport: the rows of one `write` call (or an echo),
+/// the bytes it counts in the budget, and whether a `clear_screen` follows it.
+struct Entry {
+    rows: VecDeque<Line<'static>>,
+    bytes: usize,
+    clear: bool,
+}
+
+pub(crate) struct Owner<S: Screen> {
+    pub shared: Arc<Shared>,
+    pub screen: S,
+    pub editor: LineEditor,
+    pub prompt: Line<'static>,
+    pub echo: bool,
+    pub events: mpsc::UnboundedSender<io::Result<SessionEvent>>,
+    pub keyboard: Option<JoinHandle<()>>,
+    entries: VecDeque<Entry>,
+    /// The first error of the session, reported by `next_event` and `finish`.
+    error: Option<io::Error>,
+}
+
+impl<S: Screen> Owner<S> {
+    pub fn new(
+        shared: Arc<Shared>,
+        screen: S,
+        editor: LineEditor,
+        prompt: Line<'static>,
+        echo: bool,
+        events: mpsc::UnboundedSender<io::Result<SessionEvent>>,
+    ) -> Self {
+        Self {
+            shared,
+            screen,
+            editor,
+            prompt,
+            echo,
+            events,
+            keyboard: None,
+            entries: VecDeque::new(),
+            error: None,
+        }
+    }
+
+    /// The thread's body: serve until `finish` or an error, then shut down and send the
+    /// result to `done`.
+    pub fn run(mut self, done: oneshot::Sender<io::Result<()>>) {
+        let _ = self.shared.owner.set(std::thread::current().id());
+        let served = panic::catch_unwind(AssertUnwindSafe(|| self.serve()));
+        let message = served.unwrap_or_else(|_| {
+            self.fail(panicked());
+            None
+        });
+        let result = self.shut_down(message.as_deref());
+        // `finish` may be gone (a dropped session waits on the thread instead).
+        let _ = done.send(result);
+    }
+
+    /// Apply batches of items until `finish` is called (its message) or the session fails.
+    fn serve(&mut self) -> Option<String> {
+        self.flush_output(false);
+        loop {
+            let (items, finish) = self.wait();
+            self.apply(items, true);
+            self.flush_output(false);
+            if self.error.is_some() {
+                return None;
+            }
+            if let Some(finish) = finish {
+                return finish.message;
+            }
+        }
+    }
+
+    /// Wait for items or for `finish`, and take them all.
+    fn wait(&self) -> (Vec<Item>, Option<Finish>) {
+        let mut state = self.shared.lock();
+        while state.items.is_empty() && state.finish.is_none() {
+            state = self
+                .shared
+                .owner_wake
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        (state.items.drain(..).collect(), state.finish.take())
+    }
+
+    /// Apply `items` in order. Without `input` (during the shutdown), keys and pastes are
+    /// ignored.
+    fn apply(&mut self, items: Vec<Item>, input: bool) {
+        let mut resized = None;
+        for item in items {
+            match item {
+                Item::Output { lines, bytes } => self.queue_lines(&lines, bytes),
+                Item::Key(key) if input => {
+                    let event = self.editor.handle_key(key);
+                    self.editor_event(event);
+                }
+                Item::Paste(text) if input => {
+                    let event = self.editor.paste(&text);
+                    self.editor_event(event);
+                }
+                Item::Key(_) | Item::Paste(_) => {}
+                Item::Resize { cols, rows, apply } => {
+                    if apply {
+                        self.screen.set_size(Size::new(cols, rows));
+                    }
+                    resized = Some((cols, rows));
+                }
+                Item::History(line) => {
+                    self.editor.add_history(&line);
+                }
+                Item::ClearScreen => self.entries.push_back(Entry {
+                    rows: VecDeque::new(),
+                    bytes: 0,
+                    clear: true,
+                }),
+                Item::Prompt(prompt) => self.prompt = prompt,
+                Item::InputError(error) => self.fail(error),
+                #[cfg(test)]
+                Item::Run(function) => function(),
+            }
+        }
+        if let Some((cols, rows)) = resized {
+            // Drawn at the new size first, then reported.
+            self.flush_output(false);
+            self.send(SessionEvent::Resized { cols, rows });
+        }
+    }
+
+    /// What the editor reported for a key or a paste.
+    fn editor_event(&mut self, event: EditorEvent) {
+        match event {
+            EditorEvent::Submit(line) => {
+                if self.echo {
+                    let mut echo = self.prompt.clone();
+                    echo.spans.push(Span::raw(line.clone()));
+                    self.queue_rows(vec![echo], 0);
+                }
+                self.send(SessionEvent::Line(line));
+            }
+            EditorEvent::Interrupt => self.send(SessionEvent::Interrupted),
+            EditorEvent::Eof => self.send(SessionEvent::Eof),
+            // `Changed`, `Ignored`: the next frame redraws the line.
+            _ => {}
+        }
+    }
+
+    fn send(&self, event: SessionEvent) {
+        // The session may be gone (dropped): nobody to tell.
+        let _ = self.events.send(Ok(event));
+    }
+
+    /// The lines of one `write` call, filtered by `Line::from_ansi`.
+    fn queue_lines(&mut self, lines: &[String], bytes: usize) {
+        let lines = lines.iter().map(|line| Line::from_ansi(line)).collect();
+        self.queue_rows(lines, bytes);
+    }
+
+    /// Queue `lines`, wrapped at the screen width, as one entry of `bytes` bytes.
+    fn queue_rows(&mut self, lines: Vec<Line<'static>>, bytes: usize) {
+        let width = self.screen.terminal().area().width;
+        // Without columns, nothing can be wrapped: the lines wait as they are, and
+        // `insert_rows` wraps them once the screen has columns again.
+        let rows = if width == 0 {
+            lines.into()
+        } else {
+            wrap_lines(lines, width).into()
+        };
+        self.entries.push_back(Entry {
+            rows,
+            bytes,
+            clear: false,
+        });
+    }
+
+    /// Hand the waiting output over to the terminal and draw, as long as the frames make
+    /// room for more. `finishing`: the viewport is one row, so that everything can go.
+    fn flush_output(&mut self, finishing: bool) {
+        loop {
+            let released = self.hand_over();
+            self.shared.release(released);
+            let width = self.screen.terminal().area().width;
+            let height = if finishing {
+                1
+            } else {
+                self.editor.extra_rows(width).saturating_add(1)
+            };
+            let terminal = self.screen.terminal();
+            terminal.set_height(height);
+            let room = terminal.pending_room();
+            if let Err(error) = self.draw() {
+                self.fail(error);
+                return;
+            }
+            let progress = self.screen.terminal().pending_room() > room;
+            if self.entries.is_empty() || !progress {
+                return;
+            }
+        }
+    }
+
+    /// Move the waiting rows into the terminal, as many as it takes; apply a clear of the
+    /// screen once the rows before it are in. Return the bytes of the entries handed over.
+    fn hand_over(&mut self) -> usize {
+        let mut released = 0;
+        while let Some(entry) = self.entries.front_mut() {
+            let terminal = self.screen.terminal();
+            if !entry.rows.is_empty() {
+                terminal.insert_rows(&mut entry.rows);
+                if !entry.rows.is_empty() {
+                    break;
+                }
+            }
+            if entry.clear {
+                terminal.clear_screen();
+            }
+            released += entry.bytes;
+            self.entries.pop_front();
+        }
+        released
+    }
+
+    fn draw(&mut self) -> io::Result<()> {
+        let (editor, prompt) = (&mut self.editor, &self.prompt);
+        self.screen.terminal().draw(|frame| {
+            let area = frame.area();
+            if let Some(cursor) = editor.render(area, frame.buffer_mut(), prompt) {
+                frame.set_cursor_position(cursor);
+            }
+        })
+    }
+
+    /// Record the first error of the session and report it once through `next_event`.
+    fn fail(&mut self, error: io::Error) {
+        if self.error.is_none() {
+            let _ = self.events.send(Err(copy_error(&error)));
+            self.error = Some(error);
+        }
+    }
+
+    /// The orderly shutdown (see `Session::finish`); return the first error of the session.
+    fn shut_down(mut self, message: Option<&str>) -> io::Result<()> {
+        // 1. The keyboard thread notices within one poll period.
+        self.shared
+            .stop_input
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        // A terminal that went away (its pty closed) can keep crossterm's `read` from
+        // returning: after `KEYBOARD_JOIN`, the thread is left to end with the process.
+        if let Some(keyboard) = self.keyboard.take() {
+            let deadline = std::time::Instant::now() + KEYBOARD_JOIN;
+            while !keyboard.is_finished() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if keyboard.is_finished() && keyboard.join().is_err() {
+                self.fail(panicked());
+            }
+        }
+        // 2. Drain everything queued, including what arrives meanwhile, then 3. switch the
+        // writers to the closing state (new writes wait), in the same lock. A writer that
+        // never stops would keep the drain going: after `DRAIN_TIME`, the writers wait, and
+        // what they had queued is still printed.
+        let deadline = std::time::Instant::now() + DRAIN_TIME;
+        loop {
+            let (items, closing) = {
+                let mut state = self.shared.lock();
+                let closing = state.items.is_empty()
+                    || self.error.is_some()
+                    || std::time::Instant::now() >= deadline;
+                if closing {
+                    state.writers = WriterState::Closing;
+                }
+                (state.items.drain(..).collect::<Vec<Item>>(), closing)
+            };
+            if self.error.is_none() {
+                self.apply(items, false);
+                self.flush_output(true);
+            }
+            if closing {
+                // Writers waiting for room may still be blocked: let them see `Closing`.
+                self.shared.writers_wake.notify_all();
+                break;
+            }
+        }
+        if self.error.is_none() {
+            // 4. The message, above the viewport.
+            if let Some(message) = message {
+                let text = tilefab_core::text::Text::from_ansi(message);
+                self.queue_rows(text.lines, 0);
+            }
+            self.flush_output(true);
+        }
+        // Output that found no room (a screen of one row) is printed by the restoration.
+        let released = self.hand_over();
+        self.shared.release(released);
+        // 5. Clear the viewport, restore the terminal, then let the writers through.
+        let screen = self.screen;
+        let finished = catch(|| screen.finish());
+        self.shared.set_writers(WriterState::Closed);
+        let late = std::mem::take(&mut self.shared.lock().late);
+        if !late.is_empty() {
+            let _ = self.shared.write_after_close(&late);
+        }
+        // 6. The signal listener.
+        #[cfg(feature = "signals")]
+        if let Some(task) = self
+            .shared
+            .signal_task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            task.abort();
+        }
+        // 7. The first error, if any.
+        match (self.error.take(), finished) {
+            (Some(error), _) | (None, Err(error)) => Err(error),
+            (None, Ok(())) => Ok(()),
+        }
+    }
+}
+
+/// Run `f`, turning a panic into an error.
+fn catch(f: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(panicked()))
+}

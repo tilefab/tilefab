@@ -16,8 +16,11 @@ pub mod viewport;
 
 #[cfg(test)]
 mod inline_tests;
-#[cfg(test)]
-mod sim;
+// The terminal simulator of the frame-commit tests, also used by the simulated session of
+// `tilefab-session` (its `testing` feature): not part of the documented API.
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod sim;
 
 pub use backend::{Backend, ClearType};
 pub use default_terminal::{DefaultTerminal, init_fullscreen, init_inline, init_with_options};

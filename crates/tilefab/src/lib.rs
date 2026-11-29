@@ -38,6 +38,14 @@ pub use tilefab_input::{
     Candidate, Command as EditorCommand, Completer, Completions, EditorConfig, EditorEvent,
     EditorStyles, Hinter, History, HistoryHinter, KeyBinding, Keymap, LineEditor,
 };
+#[cfg(feature = "tokio")]
+pub use tilefab_session::{
+    AfterClose, DEFAULT_OUTPUT_BUDGET, Session, SessionEvent, SessionOptions, SessionWriter,
+};
+#[cfg(all(feature = "tokio", feature = "testing"))]
+pub use tilefab_session::{CapturedLines, SimulatedTerminal};
+#[cfg(feature = "signals")]
+pub use tilefab_session::{FORCE_EXIT_GRACE, SecondSignal, Signal};
 pub use tilefab_term::{
     Backend, ClearType, DefaultTerminal, Frame, MAX_PENDING_LINES, MAX_SCREEN_HEIGHT,
     MAX_SCREEN_WIDTH, ScrollMode, Terminal, TerminalGuard, TerminalOptions, Viewport,

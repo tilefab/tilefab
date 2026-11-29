@@ -23,6 +23,14 @@ break the API).
 - `Terminal::clear_screen` (`tilefab-term`): a queued clear of the visible screen, applied by
   the next `draw` after the pending rows, with the inline viewport moved to the top row.
 - `widget-demo`: a `clear` command.
+- `Session` (new crate `tilefab-session`, feature `tokio` of `tilefab`): a readline-style
+  prompt session. An owner thread draws the terminal and runs the line editor, a keyboard
+  thread reads input; cloneable `SessionWriter`s print above the prompt from any thread or
+  task (atomic writes, backpressure instead of loss, SGR-only filtering, stderr after the
+  close); `next_event` is a cancel-safe `SessionEvent` stream; `finish` drains and restores.
+  Feature `signals`: SIGTERM and SIGHUP as `SessionEvent::Terminated`, with a forced exit on a
+  later SIGTERM (`SecondSignal`). Feature `testing`: `SessionWriter::capture` and
+  `Session::open_simulated`. A `session` example and `tools/check_session.py`.
 
 ## [0.1.0] - 2026-11-28
 
