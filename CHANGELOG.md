@@ -7,6 +7,8 @@ break the API).
 
 ## [Unreleased]
 
+## [0.1.94] - 2026-11-29
+
 ### Added
 
 - `graphemes(text)` and `Grapheme` (`tilefab-core`): the grapheme clusters of a text with
@@ -107,5 +109,6 @@ First release. The changes made before it, while nothing was published, are in t
   `tilefab::guide` modules; their examples are compiled and run as doctests.
 - `widget-demo`: a demo application, `cargo install widget-demo`.
 
-[Unreleased]: https://github.com/tilefab/tilefab/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/tilefab/tilefab/compare/v0.1.94...HEAD
+[0.1.94]: https://github.com/tilefab/tilefab/compare/v0.1.0...v0.1.94
 [0.1.0]: https://github.com/tilefab/tilefab/releases/tag/v0.1.0
