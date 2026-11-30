@@ -39,7 +39,7 @@ dependencies), and therefore your user name; the script rewrites them, then chec
 left.
 
 `widget-demo --version` shows the version and, for a build from a clone of the repository, the
-commit it was built from (`0.2.0+12.g8d0ce0c`: 12 commits after the `v0.2.0` tag).
+commit it was built from (`0.2.0+12.g8d0ce0c`: 12 commits after the `widget-demo-v0.2.0` tag).
 
 Outside a terminal (stdin or stdout redirected), the tool switches to **degraded mode**: no UI, commands are read line by line from stdin and logs are written to stderr. When stdin ends, it waits for the started tasks to finish.
 

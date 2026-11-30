@@ -1,11 +1,18 @@
 # Changelog
 
-All notable changes to the published crates (`tilefab` and its `tilefab-*` layers, which share
-one version) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+All notable changes to the published crates (`tilefab`, its `tilefab-*` layers and
+`widget-demo`) are listed here. Up to 0.1.99 the crates shared one version; since then each crate
+has its own, whose patch number goes up at each commit that changes it: the entries name their
+crate, and a dated section lists the versions published. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/) (in `0.x`, a minor version may
 break the API).
 
 ## [Unreleased]
+
+### Changed
+
+- Each crate has its own version (all start at 0.1.99), raised at each commit that changes it;
+  the requirements between them name the major and minor numbers only (`"0.1"`).
 
 ## [0.1.99] - 2026-11-30
 

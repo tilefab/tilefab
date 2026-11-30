@@ -1,27 +1,21 @@
 #!/usr/bin/env bash
-# Bump the version shared by every crate, or tag it (see "Releasing" in CONTRIBUTING.md):
+# Set the version of one crate by hand, or tag published crates (see "Versions and releases"
+# in CONTRIBUTING.md):
 #
-#   tools/bump_version.sh patch|minor|major   # in the work tree, on the current branch
-#   tools/bump_version.sh X.Y.Z               # same, with an explicit version
-#   tools/bump_version.sh --tag               # on main: tag the current version and push the tag
+#   tools/bump_version.sh CRATE minor|major|patch|X.Y.Z   # in the work tree, current branch
+#   tools/bump_version.sh --tag CRATE...                  # on main: tag CRATE-vX.Y.Z, push
 #
-# The bump sets the version in the root Cargo.toml (`[workspace.package]` and
-# `[workspace.dependencies]`), Cargo.lock and fuzz/Cargo.lock, turns the `[Unreleased]` section
-# of CHANGELOG.md into `[X.Y.Z] - date` (with its comparison link), and updates the
-# `tilefab = "X.Y"` snippets of the documentation. It neither commits nor creates a branch:
-# the changes are left in the work tree, to commit with the rest.
+# Each crate has its own version. The pre-commit hook (tools/auto_version.py) raises the patch
+# number of each crate a commit changes; this tool is for the rest, typically `minor` for a
+# breaking change in 0.x (0.1 → 0.2). It sets `[package].version` in the crate's Cargo.toml,
+# updates its entry in Cargo.lock (and fuzz/Cargo.lock when listed there), and, when the major
+# or minor number changes, its requirement in `[workspace.dependencies]` of the root Cargo.toml
+# and, for `tilefab`, the `tilefab = "X.Y"` snippets of the documentation. It neither commits
+# nor creates a branch: commit it with the change. The hook keeps a version that already
+# differs from HEAD, so it is not raised again.
 #
-# `--tag` creates the annotated `vX.Y.Z` tag of the current version on an up-to-date main
-# (after the merge of the bump) and pushes it. Publishing on crates.io stays a separate step
-# (`cargo publish --workspace`).
-#
-# The level is a decision: in 0.x, a breaking change needs `minor` (0.1 → 0.2), anything else
-# `patch`. tools/ci.sh (and so the CI) checks it with cargo-semver-checks against the last
-# `v*` tag.
-#
-# Requires cargo-release 1.1.7 (`cargo install --locked cargo-release@1.1.7`), for the version
-# bump and the CHANGELOG replacements (set in `[package.metadata.release]` of
-# crates/tilefab/Cargo.toml).
+# `--tag`, after publishing on crates.io (`cargo publish -p CRATE`), creates the annotated
+# `CRATE-vX.Y.Z` tag of each named crate's current version on an up-to-date main and pushes it.
 
 set -euo pipefail
 
@@ -33,15 +27,27 @@ die() {
 }
 
 usage() {
-    sed -n '4,6p' "$0" | sed 's/^# *//' >&2
+    sed -n '5,6p' "$0" | sed 's/^# *//' >&2
     exit 2
 }
 
-# The version of `[workspace.package]` in the root Cargo.toml.
-workspace_version() {
-    awk '/^\[workspace\.package\]/ { in_package = 1; next }
+# A key of the `[package]` table of the Cargo.toml $1: `name` or `version`.
+package_field() {
+    awk -v key="$2" '/^\[package\]/ { in_package = 1; next }
          /^\[/ { in_package = 0 }
-         in_package && /^version *=/ { gsub(/^[^"]*"|".*$/, ""); print; exit }' Cargo.toml
+         in_package && $0 ~ "^" key " *= *\"" { gsub(/^[^"]*"|".*$/, ""); print; exit }' "$1"
+}
+
+# The directory of the workspace member named $1: `members` of the root Cargo.toml.
+crate_dir() {
+    local member
+    for member in $(sed -n '/^members = \[/,/^\]/s/^ *"\([^"]*\)",*$/\1/p' Cargo.toml); do
+        if [[ "$(package_field "$member/Cargo.toml" name)" == "$1" ]]; then
+            echo "$member"
+            return
+        fi
+    done
+    die "no workspace member named '$1'"
 }
 
 is_version() {
@@ -60,98 +66,89 @@ version_gt() {
     return 1
 }
 
-# Fail if the tag already exists locally.
-require_new_tag() {
-    if git rev-parse --quiet --verify "refs/tags/$1" >/dev/null; then
-        die "tag $1 already exists"
-    fi
-}
-
-tag_version() {
+tag_crates() {
+    (($# > 0)) || usage
     [[ "$(git branch --show-current)" == "main" ]] || die "tag from main (git switch main)"
     [[ -z "$(git status --porcelain)" ]] || die "the work tree has uncommitted changes"
     git fetch --quiet --tags origin main
     [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] ||
         die "main is not at origin/main (git pull --ff-only)"
-    local version tag
-    version=$(workspace_version)
-    tag="v$version"
-    require_new_tag "$tag"
-    git tag -a "$tag" -m "tilefab $version"
-    git push origin "$tag"
-    cat <<EOF
-
-Tagged and pushed $tag. To publish the crates on crates.io (cannot be undone):
-  cargo publish --workspace --dry-run
-  cargo publish --workspace
-EOF
+    local crate version tags=()
+    for crate in "$@"; do
+        version=$(package_field "$(crate_dir "$crate")/Cargo.toml" version)
+        if git rev-parse --quiet --verify "refs/tags/$crate-v$version" >/dev/null; then
+            die "tag $crate-v$version already exists"
+        fi
+        tags+=("$crate-v$version")
+    done
+    for tag in "${tags[@]}"; do
+        git tag -a "$tag" -m "${tag%-v*} ${tag##*-v}"
+    done
+    git push origin "${tags[@]}"
+    echo "Tagged and pushed: ${tags[*]}"
 }
 
-bump_version() {
-    command -v cargo-release >/dev/null 2>&1 ||
-        die "cargo-release is not installed (cargo install --locked cargo-release@1.1.7)"
-    local current new major minor patch
-    current=$(workspace_version)
-    is_version "$current" || die "unexpected workspace version: '$current'"
+bump_crate() {
+    local crate="$1" level="$2" dir manifest current new major minor patch
+    dir=$(crate_dir "$crate")
+    manifest="$dir/Cargo.toml"
+    current=$(package_field "$manifest" version)
+    is_version "$current" || die "$manifest: unexpected version '$current'"
     IFS=. read -r major minor patch <<<"$current"
-    case "$1" in
+    case "$level" in
         patch) new="$major.$minor.$((patch + 1))" ;;
         minor) new="$major.$((minor + 1)).0" ;;
         major) new="$((major + 1)).0.0" ;;
         *)
-            is_version "$1" || usage
-            version_gt "$1" "$current" || die "$1 is not greater than the current version $current"
-            new="$1"
+            is_version "$level" || usage
+            version_gt "$level" "$current" || die "$level is not greater than the current version $current"
+            new="$level"
             ;;
     esac
-    require_new_tag "v$new"
-    echo "==> $current → $new"
+    echo "==> $crate: $current → $new"
 
-    if ! awk '/^## \[Unreleased\]$/ { in_section = 1; next }
-              /^## \[/ { in_section = 0 }
-              in_section && NF { found = 1 }
-              END { exit !found }' CHANGELOG.md; then
-        echo "warning: the [Unreleased] section of CHANGELOG.md is empty: the [$new] section will be too" >&2
-    fi
+    # `version` of `[package]` only: the dependency tables have their own `version` keys.
+    awk -v new="$new" '/^\[package\]/ { in_package = 1 }
+         /^\[/ && !/^\[package\]/ { in_package = 0 }
+         in_package && !done && /^version *= *"/ { sub(/"[^"]*"/, "\"" new "\""); done = 1 }
+         { print }' "$manifest" >"$manifest.tmp"
+    mv "$manifest.tmp" "$manifest"
 
-    # Its warnings are expected here: the branch may not be pushed yet (`push target … doesn't
-    # exist`), and the work tree has uncommitted changes (the bump itself, at least).
-    local branch
-    branch=$(git branch --show-current)
-    cargo release version "$new" --execute --no-confirm ${branch:+--allow-branch "$branch"}
-    cargo release replace --execute --no-confirm ${branch:+--allow-branch "$branch"}
-    # The fuzz crate (fuzz/, outside the workspace) has its own Cargo.lock, which records the
-    # versions of the workspace crates it depends on: update them, and nothing else.
-    local fuzz_deps=() crate
-    for crate in $(sed -n 's/^name = "\(tilefab[a-z-]*\)"$/\1/p' fuzz/Cargo.lock); do
-        [[ "$crate" != "tilefab-fuzz" ]] && fuzz_deps+=(-p "$crate")
-    done
-    if ((${#fuzz_deps[@]})); then
-        cargo update --offline --manifest-path fuzz/Cargo.toml "${fuzz_deps[@]}"
-    fi
-
-    # The dependency snippets of the documentation (`tilefab = "X.Y"`, and the same with
-    # `{ version = … }`) name the major and minor versions: update them when those change.
+    # The requirements on this crate (`"X.Y"`), and the documentation snippets of the façade.
     local old_req="${current%.*}" new_req="${new%.*}"
     if [[ "$old_req" != "$new_req" ]]; then
-        local pattern="tilefab = (\{ *version = )?\"${old_req//./\\.}\""
-        local files file
-        files=$(git grep -l -E "$pattern" -- ':!CHANGELOG.md' ':!tools/bump_version.sh' || true)
-        for file in $files; do
-            sed -E -i.bak "s/(tilefab = (\{ *version = )?)\"${old_req//./\\.}\"/\1\"$new_req\"/g" "$file"
-            rm "$file.bak"
-            echo "    Updated $file (tilefab = \"$new_req\")"
-        done
+        local escaped="${old_req//./\\.}"
+        sed -E -i.bak "s/^($crate = \{ path = \"[^\"]+\", version = )\"$escaped\"/\1\"$new_req\"/" Cargo.toml
+        rm Cargo.toml.bak
+        if [[ "$crate" == "tilefab" ]]; then
+            local pattern="tilefab = (\{ *version = )?\"$escaped\"" files file
+            files=$(git grep -l -E "$pattern" -- ':!CHANGELOG.md' ':!tools/bump_version.sh' || true)
+            for file in $files; do
+                sed -E -i.bak "s/(tilefab = (\{ *version = )?)\"$escaped\"/\1\"$new_req\"/g" "$file"
+                rm "$file.bak"
+                echo "    Updated $file (tilefab = \"$new_req\")"
+            done
+        fi
     fi
 
-    echo
+    # The lock entries: this crate's version, nothing else (offline, no resolution).
+    cargo update --quiet --offline -p "$crate"
+    if grep -q "^name = \"$crate\"$" fuzz/Cargo.lock; then
+        cargo update --quiet --offline --manifest-path fuzz/Cargo.toml -p "$crate"
+    fi
+
     git diff --stat
-    echo "Version $new set in the work tree, not committed."
+    echo "$crate $new set in the work tree, not committed."
 }
 
-[[ $# -eq 1 ]] || usage
-case "$1" in
-    -h | --help) usage ;;
-    --tag) tag_version ;;
-    *) bump_version "$1" ;;
+case "${1:-}" in
+    -h | --help | "") usage ;;
+    --tag)
+        shift
+        tag_crates "$@"
+        ;;
+    *)
+        [[ $# -eq 2 ]] || usage
+        bump_crate "$1" "$2"
+        ;;
 esac

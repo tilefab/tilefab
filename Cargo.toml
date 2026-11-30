@@ -2,12 +2,25 @@
 # `tilefab-widget`, `tilefab-input`, `tilefab-session`, and the `tilefab` façade that gathers
 # them), and the applications in `apps/` (`quickstart`, `widget-demo`). Dependencies only
 # go downward: core ← term, widget, input ← session (on term and input) ← tilefab ← apps.
+#
+# Each crate has its own version, in its own Cargo.toml. tools/auto_version.py (a pre-commit
+# hook) raises the patch number of each crate a commit changes; minor and major numbers are
+# raised by hand with tools/bump_version.sh. It reads `members`, so the list is explicit: a
+# new crate must be added here.
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*"]
+members = [
+    "crates/tilefab-core",
+    "crates/tilefab-term",
+    "crates/tilefab-widget",
+    "crates/tilefab-input",
+    "crates/tilefab-session",
+    "crates/tilefab",
+    "apps/quickstart",
+    "apps/widget-demo",
+]
 
 [workspace.package]
-version = "0.1.99"
 edition = "2024"
 # Minimum supported Rust version: let chains (crates/tilefab/examples/inline.rs) and the
 # `backtrace` / `gimli` / `addr2line` dependencies of the demo need 1.88. Checked by the
@@ -21,13 +34,16 @@ categories = ["command-line-interface"]
 # crates.io search results, and the demo has its own.
 
 [workspace.dependencies]
-# The workspace crates. With a version, so that each one can be published on its own.
-tilefab = { path = "crates/tilefab", version = "0.1.99" }
-tilefab-term = { path = "crates/tilefab-term", version = "0.1.99" }
-tilefab-core = { path = "crates/tilefab-core", version = "0.1.99" }
-tilefab-input = { path = "crates/tilefab-input", version = "0.1.99" }
-tilefab-widget = { path = "crates/tilefab-widget", version = "0.1.99" }
-tilefab-session = { path = "crates/tilefab-session", version = "0.1.99" }
+# The workspace crates. With a version, so that each one can be published on its own: the
+# major and minor numbers only (`"0.1"` accepts any 0.1.x), so that the patch numbers raised
+# at each commit never change these lines. tools/bump_version.sh updates them when a crate
+# gets a new minor or major version.
+tilefab = { path = "crates/tilefab", version = "0.1" }
+tilefab-term = { path = "crates/tilefab-term", version = "0.1" }
+tilefab-core = { path = "crates/tilefab-core", version = "0.1" }
+tilefab-input = { path = "crates/tilefab-input", version = "0.1" }
+tilefab-widget = { path = "crates/tilefab-widget", version = "0.1" }
+tilefab-session = { path = "crates/tilefab-session", version = "0.1" }
 
 color-eyre = "0.6.5"
 # Without the default `derive-more` feature: it pulls `derive_more`, whose proc-macro

@@ -1,7 +1,7 @@
 [package]
 name = "tilefab-widget"
 description = "One-line composed widget of tilefab, drawn in a buffer without I/O"
-version.workspace = true
+version = "0.1.99"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

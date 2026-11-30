@@ -38,7 +38,7 @@ In the demo, a single UI loop owns the `Terminal`; nothing else writes to stdout
 | `apps/quickstart/src/main.rs` | the program of `crates/tilefab/QUICKSTART.md`; its test checks that the quickstart and both READMEs show it verbatim |
 | `crates/tilefab-*`, `crates/tilefab` | the library: see below |
 | `crates/tilefab/examples/` | `fullscreen.rs` (full screen), `inline.rs` (variable-height viewport), `panic_report.rs` (a panic in the render function after a resize, for `check_default_terminal.py`), `session.rs` (the prompt session, for `check_session.py`) and `cell_alloc.rs` (allocations and time per frame: `cargo run --release --example cell_alloc`) |
-| `tools/` | pty harness (`pty_harness.py`), checks (`check_app.py`, `check_inline.py`, `check_default_terminal.py`, `check_session.py`), video recording and analysis (`record_check.sh`, `frames_check.py`), release (`bump_version.sh`, `check_version_bump.sh`) |
+| `tools/` | pty harness (`pty_harness.py`), checks (`check_app.py`, `check_inline.py`, `check_default_terminal.py`, `check_session.py`), video recording and analysis (`record_check.sh`, `frames_check.py`), versions (`auto_version.py` and its tests `test_auto_version.py`, `bump_version.sh`) |
 
 ### The library: one Cargo workspace, one crate per layer
 
@@ -153,39 +153,53 @@ The frame commit tests (`crates/tilefab-term/src/inline_tests.rs`) replay the em
 
 `tools/record_check.sh` films the Terminal.app or iTerm2 window and `tools/frames_check.py` analyzes the video frame by frame (transient frames, blank lines, needless rewrites). It requires the macOS "Screen Recording" and "Automation" permissions.
 
-## Releasing
+## Versions and releases
 
-The library crates and `widget-demo` share one version (`version` in the root `Cargo.toml`);
-`quickstart` is never published. The version only changes when you decide it, never on its own
-at a push: `tools/bump_version.sh` does the work, and needs
-[cargo-release](https://github.com/crate-ci/cargo-release) 1.1.7
-(`cargo install --locked cargo-release@1.1.7`).
+Each crate has its own version (`version` in its `Cargo.toml`): a crate gets a new version only
+when it changes. `quickstart` is never published, but versioned the same way.
 
-1. Choose the level: in `0.x`, a breaking change needs `minor` (0.1 → 0.2), anything else
-   `patch`; `major` gives 1.0.0. A warning of `cargo semver-checks` in CI already tells whether
-   the changes since the last tag need more than a patch release.
-2. On the branch of the change, with its entries in the `[Unreleased]` section of
-   `CHANGELOG.md`: `tools/bump_version.sh patch` (or `minor`, `major`, `X.Y.Z`). It sets the
-   version in the root `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`),
-   `Cargo.lock` and `fuzz/Cargo.lock`, turns `[Unreleased]` into `[X.Y.Z] - YYYY-MM-DD` with its
-   comparison link (replacements in `[package.metadata.release]` of `crates/tilefab/Cargo.toml`),
-   and updates the `tilefab = "X.Y"` snippets of the documentation. It neither commits nor
-   creates a branch: commit the bump with the change.
-3. Push the branch, open the pull request, and merge it with a green CI (where
-   `cargo semver-checks` fails if the level is too low). The `version` check
-   (`.github/workflows/version.yml`, running `tools/check_version_bump.sh`) fails a pull request
-   that changes the published crates (`crates/`, `apps/widget-demo/`, the root `Cargo.toml`)
-   without bumping the version; `tools/check_version_bump.sh` runs it locally. A change that
-   needs no release (a comment, a test) gets the `no-version-bump` label instead.
-4. From the up-to-date `main`: `tools/bump_version.sh --tag` creates the annotated `vX.Y.Z` tag
-   of the current version and pushes it.
-5. To publish on crates.io: `cargo publish --workspace --dry-run`, then
-   `cargo publish --workspace`, which publishes the crates in the order of their dependencies.
+**Patch numbers: automatic, at each commit.** The pre-commit hook `.githooks/pre-commit` runs
+`tools/auto_version.py`: for each workspace member (the explicit `members` list of the root
+`Cargo.toml`) with a staged change under its directory, it raises the patch number of its
+version, updates its entries in `Cargo.lock` and `fuzz/Cargo.lock`, and stages them with the
+commit. Only those files are staged: partially staged and unstaged changes stay as they are. A
+version already different from `HEAD` (set by hand, or a retry after a rejected commit) is
+kept, and a crate that depends on a changed one is not bumped. It needs Python 3.11 or newer
+(it finds one itself when the venv of `tools/` is older) and is enabled once per clone:
+
+```sh
+python3 tools/auto_version.py --install   # core.hooksPath=.githooks
+python3 tools/auto_version.py --dry-run   # what the next commit would bump
+```
+
+Commit with `git add` then `git commit`, or `git commit -a`: a commit of given paths
+(`git commit -- <paths>`, `--only`) is refused, since it uses a temporary index.
+`git commit --no-verify` skips the hook, and with it the bump. Its tests:
+`python3 tools/test_auto_version.py` (disposable repositories, nothing is installed here).
+
+**Minor and major numbers: by hand.** In `0.x`, a breaking change needs a new minor version
+(0.1 → 0.2); anything else stays a patch. On the branch of the change:
+`tools/bump_version.sh <crate> minor` (or `major`, `X.Y.Z`). It sets the crate's version, its
+lock entries, and, since the major or minor number changes, its requirement in
+`[workspace.dependencies]` (`"0.1"`, major and minor only, so that patch numbers never change
+it) and, for `tilefab`, the `tilefab = "X.Y"` snippets of the documentation. It commits
+nothing; the hook then keeps that version. `cargo semver-checks` (in `tools/ci.sh`) compares
+each library crate with its last version published on crates.io, and fails when its version
+did not go up enough; a crate never published is not checked.
+
+**Changelog.** `CHANGELOG.md` collects the changes in `[Unreleased]`, naming the crate of each
+entry. They are moved to a dated section when crates are published, with the versions
+published.
+
+**Publishing.** From an up-to-date `main`: `cargo publish -p <crate> --dry-run`, then
+`cargo publish -p <crate>` (or `--workspace`, which publishes in the order of the
+dependencies). Then `tools/bump_version.sh --tag <crate>...` creates the annotated
+`<crate>-vX.Y.Z` tag of each published crate and pushes them.
 
 `widget-demo --version` shows the version and, in a checkout of the repository, the commit it
-was built from (`apps/widget-demo/build.rs`): `0.2.0` at the `v0.2.0` tag, `0.2.0+12.g8d0ce0c`
-12 commits after it, `0.2.0+g8d0ce0c` with no such tag below the commit. Every build can thus be
-identified without changing the version.
+was built from (`apps/widget-demo/build.rs`): `0.2.0` at the `widget-demo-v0.2.0` tag,
+`0.2.0+12.g8d0ce0c` 12 commits after it, `0.2.0+g8d0ce0c` with no tag of this version below the
+commit (the usual case before a publication).
 
 The crates are owned on crates.io by the maintainers and by a team of the `tilefab` GitHub
 organization (`cargo owner --add github:tilefab:<team> <crate>`), so that publishing does not
