@@ -1,7 +1,7 @@
 [package]
 name = "tilefab"
 description = "Small TUI library on crossterm with an inline viewport: façade over the tilefab-* crates"
-version.workspace = true
+version = "0.1.99"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -13,19 +13,6 @@ categories.workspace = true
 # the build there must not depend on that).
 [package.metadata.docs.rs]
 all-features = true
-
-# cargo-release (`cargo release version` and `cargo release replace`, run by
-# tools/bump_version.sh): the crates share one version and one `vX.Y.Z` tag. The CHANGELOG
-# replacements are set on this crate only, so that they run once, not once per crate.
-[package.metadata.release]
-shared-version = true
-tag-name = "v{{version}}"
-pre-release-replacements = [
-    # The `[Unreleased]` entries become the new version's section; an empty `[Unreleased]` stays.
-    { file = "../../CHANGELOG.md", search = "(?m)^## \\[Unreleased\\]$", replace = "## [Unreleased]\n\n## [{{version}}] - {{date}}", exactly = 1 },
-    # The comparison links: `[Unreleased]` from the new tag, the new version from the previous one.
-    { file = "../../CHANGELOG.md", search = "(?m)^\\[Unreleased\\]: (.+)/compare/(.+)\\.\\.\\.HEAD$", replace = "[Unreleased]: $1/compare/{{tag_name}}...HEAD\n[{{version}}]: $1/compare/$2...{{tag_name}}", exactly = 1 },
-]
 
 [features]
 default = ["widget", "input"]

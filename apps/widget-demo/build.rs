@@ -1,10 +1,10 @@
 //! Sets `WIDGET_DEMO_VERSION`, the version shown by `widget-demo --version`: the package
 //! version, followed in a git checkout of the repository by the commit it was built from.
 //!
-//! - `0.2.0`: built from the `v0.2.0` tag itself;
-//! - `0.2.0+12.g8d0ce0c`: 12 commits after the `v0.2.0` tag, at commit `8d0ce0c`;
-//! - `0.2.0+g8d0ce0c`: no `v0.2.0` tag below this commit (before the first release, or on a
-//!   release branch before its tag).
+//! - `0.2.0`: built from the `widget-demo-v0.2.0` tag itself (set when it is published);
+//! - `0.2.0+12.g8d0ce0c`: 12 commits after that tag, at commit `8d0ce0c`;
+//! - `0.2.0+g8d0ce0c`: no tag of this version below this commit (not published, the usual
+//!   case: the version goes up at each commit that changes the demo).
 //!
 //! Outside a checkout of this repository (a crates.io archive, or `git` missing), the package
 //! version alone. Uncommitted changes are not marked: Cargo would not run this script again
@@ -38,7 +38,7 @@ fn commit_suffix(manifest_dir: &Path, version: &str) -> Option<String> {
     watch_git_state(manifest_dir);
 
     let hash = git(manifest_dir, &["rev-parse", "--short=7", "HEAD"])?;
-    let tag = format!("v{version}");
+    let tag = format!("widget-demo-v{version}");
     // Commits since the tag of this version, if it is below HEAD.
     let since_tag = git(
         manifest_dir,

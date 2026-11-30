@@ -1,5 +1,5 @@
 # Continuous integration: runs tools/ci.sh (fmt, clippy, tests, doc, cargo-deny, packaging,
-# and once a release is tagged cargo-semver-checks) with the
+# and cargo-semver-checks for the crates published on crates.io) with the
 # toolchain pinned in rust-toolchain.toml, then builds and tests with the MSRV (job `msrv`),
 # and on Windows and macOS (job `platforms`: the code under `cfg(windows)` or `cfg(unix)`),
 # and runs the pty scripts of tools/ on Linux (job `pty`: the programs in a pseudo-terminal,
@@ -41,8 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The whole history and the tags: `cargo semver-checks` compares the API with the
-          # last release tag (`v*`), which must be in the clone.
+          # The whole history and the tags: the version of widget-demo counts the commits since
+          # its last tag (apps/widget-demo/build.rs).
           fetch-depth: 0
 
       # Installs the toolchain and components named in rust-toolchain.toml.

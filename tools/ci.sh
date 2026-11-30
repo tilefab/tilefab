@@ -5,7 +5,7 @@
 #   tools/ci.sh
 #
 # Requires cargo-deny 0.21.0, the version the CI installs (`cargo install --locked cargo-deny@0.21.0`),
-# and, once a release is tagged (`v*`), cargo-semver-checks 0.51.0
+# and, once a library crate is published on crates.io, cargo-semver-checks 0.51.0
 # (`cargo install --locked cargo-semver-checks@0.51.0`): see the end of this script.
 # Cargo commands run with `--locked`: a Cargo.lock out of sync with Cargo.toml fails instead of
 # being updated silently.
@@ -63,37 +63,27 @@ LIBRARIES=(-p tilefab-core -p tilefab-term -p tilefab-widget -p tilefab-input -p
 # It needs the network (the crates.io index).
 step cargo package --locked --allow-dirty "${LIBRARIES[@]}" -p widget-demo
 
-# API compatibility with the last release (the newest `v*` tag): a breaking change needs a new
-# version (0.1 → 0.2). Each crate is checked on its own: the façade's re-exports are covered
-# through the crates that define them. Before the first release there is nothing to compare.
-# Between two releases, the version is still the one of the last tag, and cargo-semver-checks
-# reads it as a patch release: a change that needs more is only reported (the level is chosen
-# when releasing, with tools/bump_version.sh). Once the version is bumped, it must be enough.
+# API compatibility of each library crate with its last version published on crates.io (the
+# default baseline of cargo-semver-checks): its version must have gone up enough, in 0.x a new
+# minor version (0.1 → 0.2) for a breaking change, raised with tools/bump_version.sh. A crate
+# never published (absent from the crates.io index) has nothing to compare with: skipped.
 # A new toolchain may need a newer cargo-semver-checks (rustdoc JSON format): update both.
-if last_release=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null); then
+published=()
+for crate in "${LIBRARIES[@]}"; do
+    [[ "$crate" == -p ]] && continue
+    # Path in the sparse index of crates.io for names of 4 characters or more.
+    if curl --silent --fail --output /dev/null "https://index.crates.io/${crate:0:2}/${crate:2:2}/$crate"; then
+        published+=(-p "$crate")
+    fi
+done
+if ((${#published[@]})); then
     if ! command -v cargo-semver-checks >/dev/null 2>&1; then
         echo "error: cargo-semver-checks is not installed (cargo install --locked cargo-semver-checks@0.51.0)" >&2
         exit 1
     fi
-    version=$(awk '/^\[workspace\.package\]/ { in_package = 1; next }
-                   /^\[/ { in_package = 0 }
-                   in_package && /^version *=/ { gsub(/^[^"]*"|".*$/, ""); print; exit }' Cargo.toml)
-    if [[ "$version" != "${last_release#v}" ]]; then
-        step cargo semver-checks "${LIBRARIES[@]}" --baseline-rev "$last_release"
-    else
-        printf '\n==> cargo semver-checks %s --baseline-rev %s (report only: version %s not bumped yet)\n' \
-            "${LIBRARIES[*]}" "$last_release" "$version"
-        if ! cargo semver-checks "${LIBRARIES[@]}" --baseline-rev "$last_release"; then
-            message="changes since $last_release need more than a patch release: choose the level with tools/bump_version.sh when releasing"
-            if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-                echo "::warning title=cargo semver-checks::$message"
-            else
-                echo "warning: $message" >&2
-            fi
-        fi
-    fi
+    step cargo semver-checks "${published[@]}"
 else
-    printf '\n==> cargo semver-checks: skipped, no release tag (v*) yet\n'
+    printf '\n==> cargo semver-checks: skipped, no library crate published on crates.io yet\n'
 fi
 
 printf '\nAll checks passed.\n'
