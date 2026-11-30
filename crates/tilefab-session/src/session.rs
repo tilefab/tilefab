@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::options::{HinterChoice, SessionEvent, SessionOptions};
 use crate::owner::{Owner, Screen};
 use crate::shared::{Finish, Item, Shared, WriterState, broken_pipe, panicked};
-use crate::status::StatusRow;
+use crate::status::{SessionStatus, StatusRow};
 use crate::writer::SessionWriter;
 
 /// How long the keyboard thread waits for an event before checking whether it must stop,
@@ -267,10 +267,7 @@ impl Session {
     /// While there are status rows, the session also redraws every
     /// [`status_tick`](SessionOptions::status_tick).
     pub fn set_status(&self, rows: Vec<StatusRow>) {
-        self.shared.push(Item::Status {
-            rows,
-            lines: Vec::new(),
-        });
+        self.status().set(rows);
     }
 
     /// Print `text` (its lines, filtered like a [`SessionWriter`]'s) then replace the status
@@ -279,13 +276,15 @@ impl Session {
     /// blank row. A write followed by [`set_status`](Self::set_status) may be drawn in two
     /// frames.
     pub fn print_and_set_status(&self, text: &str, rows: Vec<StatusRow>) {
-        let lines = text
-            .strip_suffix('\n')
-            .unwrap_or(text)
-            .split('\n')
-            .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
-            .collect();
-        self.shared.push(Item::Status { rows, lines });
+        // Only fails once the session is closed, which this session is not.
+        let _ = self.status().print_and_set(text, rows);
+    }
+
+    /// A handle on the status rows of this session, to update them from any thread or task
+    /// (see [`SessionStatus`]).
+    #[must_use]
+    pub fn status(&self) -> SessionStatus {
+        SessionStatus::new(Arc::clone(&self.shared))
     }
 
     /// The last error writing the history file, once (see `History::take_error`): the

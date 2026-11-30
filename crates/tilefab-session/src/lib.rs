@@ -2,7 +2,8 @@
 //! it from any thread or task, and the user's input as awaitable events.
 //!
 //! [`Session::open`] takes the terminal over; [`Session::writer`] gives cloneable
-//! [`SessionWriter`]s (an `io::Write` for `writeln!`, a logger, any task);
+//! [`SessionWriter`]s (an `io::Write` for `writeln!`, a logger, any task) and
+//! [`Session::status`] a cloneable [`SessionStatus`] for the status rows;
 //! [`Session::next_event`] waits for the next [`SessionEvent`] (a submitted line, a resize,
 //! Ctrl+C, Ctrl+D); [`Session::finish`] prints what is left and gives the terminal back.
 //!
@@ -31,9 +32,9 @@ pub use options::{AfterClose, DEFAULT_OUTPUT_BUDGET, SessionEvent, SessionOption
 pub use session::Session;
 #[cfg(feature = "signals")]
 pub use signals::{FORCE_EXIT_GRACE, SecondSignal, Signal};
-pub use status::StatusRow;
+pub use status::{SessionStatus, StatusRow};
 #[cfg(any(test, feature = "testing"))]
-pub use testing::{CapturedLines, SimulatedTerminal};
+pub use testing::{CapturedLines, CapturedStatus, SimulatedTerminal, StatusUpdate};
 pub use writer::SessionWriter;
 
 // The session and its writers cross threads and tasks: a compile error here means a field
@@ -49,4 +50,6 @@ const _: () = {
     // Not `Sync`: a completer or a hinter only needs to be `Send`.
     assert_send::<SessionOptions>();
     assert_send_sync::<StatusRow>();
+    assert_send_sync::<SessionStatus>();
+    assert_static::<SessionStatus>();
 };

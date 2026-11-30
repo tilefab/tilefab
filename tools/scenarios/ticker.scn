@@ -1,0 +1,14 @@
+# For crates/tilefab/examples/session.rs with `--quiet --ticker`: a thread moves a status row
+# every 250 ms through a `SessionStatus` while no key is typed; then a line typed and submitted
+# while it moves, and a task whose row joins the ticker's.
+#   cargo build -p tilefab --example session
+#   tools/record_check.sh terminal ticker target/debug/examples/session --quiet --ticker
+wait 4
+line hello
+wait 2
+line task alpha
+wait 4
+mark observation-end
+stop
+line quit
+wait 1

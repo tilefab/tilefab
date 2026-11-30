@@ -16,6 +16,7 @@ use tilefab_core::layout::Size;
 use tilefab_core::text::Line;
 
 use crate::options::AfterClose;
+use crate::status::StatusRow;
 use crate::writer::encode_line;
 
 /// One thing for the owner thread to do, in the order it was queued.
@@ -37,10 +38,12 @@ pub(crate) enum Item {
     History(String),
     ClearScreen,
     Prompt(Line<'static>),
-    /// New status rows, after `lines` (printed in the same frame).
+    /// New status rows, after `lines` (printed in the same frame), and the bytes these
+    /// lines count in the budget.
     Status {
-        rows: Vec<crate::status::StatusRow>,
+        rows: Vec<StatusRow>,
         lines: Vec<String>,
+        bytes: usize,
     },
     /// The keyboard thread could not read: the session ends.
     InputError(io::Error),
@@ -111,6 +114,9 @@ pub(crate) struct Shared {
     /// A writer of `SessionWriter::capture`: lines go here instead of a terminal.
     #[cfg(any(test, feature = "testing"))]
     pub capture: Option<std::sync::mpsc::Sender<Line<'static>>>,
+    /// A handle of `SessionStatus::capture`: updates go here instead of a terminal.
+    #[cfg(any(test, feature = "testing"))]
+    pub status_capture: Option<std::sync::mpsc::Sender<crate::testing::StatusUpdate>>,
     /// The session is over: the signal listener now ends the process on any signal.
     #[cfg(feature = "signals")]
     pub signals_exit: AtomicBool,
@@ -138,6 +144,8 @@ impl Shared {
             history_error: Mutex::new(None),
             #[cfg(any(test, feature = "testing"))]
             capture: None,
+            #[cfg(any(test, feature = "testing"))]
+            status_capture: None,
             #[cfg(feature = "signals")]
             signals_exit: AtomicBool::new(false),
         }
@@ -183,6 +191,58 @@ impl Shared {
             }
             return Ok(());
         }
+        self.submit_with(lines, None)
+    }
+
+    /// Replace the status rows (`SessionStatus::set`): never waits, does nothing once the
+    /// session is closing, and replaces the last queued item when it is a status update
+    /// without lines (latest wins).
+    pub fn set_status(&self, rows: Vec<StatusRow>) {
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(capture) = &self.status_capture {
+            let _ = capture.send(crate::testing::StatusUpdate::new(Vec::new(), rows));
+            return;
+        }
+        let mut state = self.lock();
+        if state.writers != WriterState::Open {
+            return;
+        }
+        if let Some(Item::Status {
+            rows: pending,
+            lines,
+            ..
+        }) = state.items.back_mut()
+            && lines.is_empty()
+        {
+            // Not taken yet: the owner thread was woken when it was queued.
+            *pending = rows;
+            return;
+        }
+        state.items.push_back(Item::Status {
+            rows,
+            lines: Vec::new(),
+            bytes: 0,
+        });
+        drop(state);
+        self.owner_wake.notify_one();
+    }
+
+    /// Queue `lines` then the status `rows`, in the same frame (`SessionStatus::print_and_set`):
+    /// the lines follow the writer rules, the rows are dropped once the session is closing.
+    pub fn print_and_set_status(&self, lines: Vec<String>, rows: Vec<StatusRow>) -> io::Result<()> {
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(capture) = &self.status_capture {
+            let lines = lines.iter().map(|line| Line::from_ansi(line)).collect();
+            let _ = capture.send(crate::testing::StatusUpdate::new(lines, rows));
+            return Ok(());
+        }
+        self.submit_with(lines, Some(rows))
+    }
+
+    /// Queue `lines`, with status `rows` when given, following the writer rules: wait for
+    /// room in the budget (except on the owner thread), wait during the closing, then go to
+    /// the after-close destination. The rows are dropped once the session is closing.
+    fn submit_with(&self, lines: Vec<String>, rows: Option<Vec<StatusRow>>) -> io::Result<()> {
         let bytes = lines.iter().map(|line| line.len() + 1).sum();
         let mine = self.on_owner_thread();
         let mut state = self.lock();
@@ -196,7 +256,11 @@ impl Shared {
                 }
                 WriterState::Open => {
                     state.bytes += bytes;
-                    state.items.push_back(Item::Output { lines, bytes });
+                    let item = match rows {
+                        Some(rows) => Item::Status { rows, lines, bytes },
+                        None => Item::Output { lines, bytes },
+                    };
+                    state.items.push_back(item);
                     drop(state);
                     self.owner_wake.notify_one();
                     return Ok(());
@@ -286,4 +350,109 @@ pub(crate) fn panicked() -> io::Error {
 /// The error of a session that has ended.
 pub(crate) fn broken_pipe() -> io::Error {
     io::Error::new(io::ErrorKind::BrokenPipe, "the session has ended")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared() -> Shared {
+        Shared::new(usize::MAX, AfterClose::Discard)
+    }
+
+    fn rows(name: &str) -> Vec<StatusRow> {
+        vec![StatusRow::Line(Line::from(name.to_string()))]
+    }
+
+    /// The queued items, as text: `out:<lines>` or `status:<rows>|<lines>`.
+    fn queued(shared: &Shared) -> Vec<String> {
+        let text = |row: &StatusRow| match row {
+            StatusRow::Line(line) => line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>(),
+            #[cfg(feature = "widget")]
+            StatusRow::Widget(_) => "widget".to_string(),
+        };
+        shared
+            .lock()
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Output { lines, .. } => format!("out:{}", lines.join(",")),
+                Item::Status { rows, lines, .. } => format!(
+                    "status:{}|{}",
+                    rows.iter().map(text).collect::<Vec<_>>().join(","),
+                    lines.join(",")
+                ),
+                _ => "other".to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_latest_pending_rows_win() {
+        let shared = shared();
+        shared.set_status(rows("10%"));
+        shared.set_status(rows("20%"));
+        assert_eq!(queued(&shared), ["status:20%|"]);
+    }
+
+    #[test]
+    fn rows_stay_in_order_with_the_output() {
+        let shared = shared();
+        shared.set_status(rows("10%"));
+        shared.submit(vec!["line".into()]).unwrap();
+        shared.set_status(rows("20%"));
+        assert_eq!(queued(&shared), ["status:10%|", "out:line", "status:20%|"]);
+    }
+
+    #[test]
+    fn an_update_with_lines_is_never_replaced() {
+        let shared = shared();
+        shared
+            .print_and_set_status(vec!["done".into()], rows("a"))
+            .unwrap();
+        shared.set_status(rows("b"));
+        assert_eq!(queued(&shared), ["status:a|done", "status:b|"]);
+    }
+
+    #[test]
+    fn rows_are_dropped_once_the_session_closes() {
+        for state in [WriterState::Closing, WriterState::Closed] {
+            let shared = shared();
+            shared.lock().writers = state;
+            shared.set_status(rows("late"));
+            shared.set_status(Vec::new());
+            assert_eq!(queued(&shared), Vec::<String>::new(), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn printed_lines_count_in_the_budget() {
+        let shared = shared();
+        shared
+            .print_and_set_status(vec!["abc".into(), "de".into()], Vec::new())
+            .unwrap();
+        // Each line and its `\n`.
+        assert_eq!(shared.lock().bytes, 7);
+        assert!(matches!(
+            shared.lock().items.back(),
+            Some(Item::Status { bytes: 7, .. })
+        ));
+        shared.set_status(rows("x"));
+        assert_eq!(shared.lock().bytes, 7, "rows count nothing");
+    }
+
+    #[test]
+    fn print_and_set_after_the_close_is_a_late_write() {
+        let shared = shared();
+        shared.lock().writers = WriterState::Closed;
+        let error = shared
+            .print_and_set_status(vec!["late".into()], rows("x"))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(queued(&shared), Vec::<String>::new());
+    }
 }

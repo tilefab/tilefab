@@ -15,6 +15,7 @@ example compiles on its own (they are checked by `cargo test`). New to tilefab? 
 - [A real event loop: background work and threads](#a-real-event-loop-background-work-and-threads)
 - [A prompt with the line editor](#a-prompt-with-the-line-editor)
 - [A prompt session with tokio](#a-prompt-session-with-tokio)
+- [Status rows from a background task](#status-rows-from-a-background-task)
 - [Logs from `tracing`](#logs-from-tracing)
 - [Running without a terminal](#running-without-a-terminal)
 - [Fullscreen applications](#fullscreen-applications)
@@ -874,7 +875,8 @@ prompt: `StatusRow::Line` for a line of text, `StatusRow::Widget` for a `LineWid
 `widget` feature), redrawn every `status_tick` (100 ms) while there are some. At least half the
 screen stays for the output; extra rows are summarized as `+n more`. When a task ends,
 `print_and_set_status(last_line, rows)` prints its last line and removes its row in the same
-frame, so no blank row appears:
+frame, so no blank row appears (to update the rows from another task or thread, see
+[Status rows from a background task](#status-rows-from-a-background-task)):
 
 ```rust
 # #[cfg(feature = "tokio")]
@@ -912,8 +914,56 @@ its session stays killable. The listener stops with the tokio runtime, and signa
 ignored: use `Runtime::shutdown_timeout` to bound that phase.
 
 **Testing.** With the `testing` feature, `SessionWriter::capture()` gives a writer and the
-lines it printed, and `Session::open_simulated(options, size)` runs a session on an emulated
+lines it printed, `SessionStatus::capture()` a status handle and the updates it made, and `Session::open_simulated(options, size)` runs a session on an emulated
 terminal: push key events, read the screen.
+
+## Status rows from a background task
+
+`Session::set_status` needs the `Session`, which belongs to the code that awaits its events:
+while that code waits for a slow command, rows routed through it freeze. `session.status()`
+gives a `SessionStatus` instead: `Clone + Send + Sync`, like a `SessionWriter`, so the task that
+does the work updates its own row, from any thread or tokio task. Its `set` never waits for the
+terminal; if the session has not drawn the previous rows yet, the new ones replace them, so a
+task may refresh its row as often as it likes without piling up stale frames. Updates stay in
+order with the output written before them, and `print_and_set` prints a last line and changes
+the rows in the same frame. After `finish`, `set` does nothing: a handle kept by a task that
+outlives the session is harmless.
+
+```rust
+# #[cfg(all(feature = "tokio", feature = "testing"))]
+# mod example {
+use std::time::Duration;
+
+use tilefab::{Line, Session, SessionOptions, SessionStatus, Size, StatusRow};
+
+/// A long job in its own thread: one row with its progress, then a last line instead.
+fn index_files(status: SessionStatus) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        for done in 1..=3 {
+            std::thread::sleep(Duration::from_millis(20));
+            status.set(vec![StatusRow::Line(Line::from(format!("indexing: {done}/3")))]);
+        }
+        let _ = status.print_and_set("indexed 3 files", Vec::new());
+    })
+}
+
+pub fn main() -> std::io::Result<()> {
+    // A simulated terminal (`testing` feature) stands for `Session::open` here.
+    let (session, terminal) = Session::open_simulated(SessionOptions::new("> "), Size::new(40, 6))?;
+    index_files(session.status()).join().expect("the job panicked");
+    session.finish_blocking(None)?;
+    assert!(terminal.all_lines().iter().any(|line| line == "indexed 3 files"));
+    Ok(())
+}
+# }
+# fn main() {
+#     #[cfg(all(feature = "tokio", feature = "testing"))]
+#     example::main().unwrap();
+# }
+```
+
+To test code that updates rows, `SessionStatus::capture()` (`testing` feature) gives a handle
+not connected to a terminal and the sequence of updates it made, without coalescing them.
 
 ## Logs from `tracing`
 

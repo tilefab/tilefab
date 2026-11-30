@@ -186,9 +186,9 @@ impl<S: Screen> Owner<S> {
                     source: Vec::new(),
                 }),
                 Item::Prompt(prompt) => self.prompt = prompt,
-                Item::Status { rows, lines } => {
+                Item::Status { rows, lines, bytes } => {
                     if !lines.is_empty() {
-                        self.queue_lines(&lines, 0);
+                        self.queue_lines(&lines, bytes);
                     }
                     self.status = rows;
                 }
@@ -446,7 +446,8 @@ impl<S: Screen> Owner<S> {
                 self.flush_output(true);
             } else {
                 for item in items {
-                    if let Item::Output { lines, bytes } = item {
+                    if let Item::Output { lines, bytes } | Item::Status { lines, bytes, .. } = item
+                    {
                         queued_lines.extend(lines.iter().map(|line| Line::from_ansi(line)));
                         self.shared.release(bytes);
                     }

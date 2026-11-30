@@ -1,7 +1,8 @@
-//! The session without a terminal (`testing` feature): [`SessionWriter::capture`] and
-//! [`Session::open_simulated`].
+//! The session without a terminal (`testing` feature): [`SessionWriter::capture`],
+//! [`SessionStatus::capture`] and [`Session::open_simulated`].
 //!
 //! [`SessionWriter::capture`]: crate::SessionWriter::capture
+//! [`SessionStatus::capture`]: crate::SessionStatus::capture
 
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -18,6 +19,7 @@ use crate::options::SessionOptions;
 use crate::owner::Screen;
 use crate::session::{Session, item_of};
 use crate::shared::{Item, Shared};
+use crate::status::StatusRow;
 
 /// The receiving end of [`SessionWriter::capture`](crate::SessionWriter::capture): each line
 /// the writer (and its clones) queued, converted with [`Line::from_ansi`].
@@ -44,6 +46,42 @@ impl Iterator for CapturedLines {
 
     fn next(&mut self) -> Option<Line<'static>> {
         self.receiver.recv().ok()
+    }
+}
+
+/// The receiving end of [`SessionStatus::capture`](crate::SessionStatus::capture): each
+/// update the handle (and its clones) made, in order.
+#[derive(Debug)]
+pub struct CapturedStatus {
+    receiver: Receiver<StatusUpdate>,
+}
+
+impl CapturedStatus {
+    pub(crate) fn new(receiver: Receiver<StatusUpdate>) -> Self {
+        Self { receiver }
+    }
+
+    /// The next update already queued, without waiting.
+    pub fn try_next(&mut self) -> Option<StatusUpdate> {
+        self.receiver.try_recv().ok()
+    }
+}
+
+/// One update captured by [`CapturedStatus`]: the printed lines (converted with
+/// [`Line::from_ansi`]; none for [`set`](crate::SessionStatus::set) and
+/// [`clear`](crate::SessionStatus::clear)) and the new rows.
+#[non_exhaustive]
+#[derive(Debug, Clone)]
+pub struct StatusUpdate {
+    /// The lines printed before the rows were replaced.
+    pub lines: Vec<Line<'static>>,
+    /// The new status rows.
+    pub rows: Vec<StatusRow>,
+}
+
+impl StatusUpdate {
+    pub(crate) fn new(lines: Vec<Line<'static>>, rows: Vec<StatusRow>) -> Self {
+        Self { lines, rows }
     }
 }
 

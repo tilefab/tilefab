@@ -40,11 +40,11 @@ pub use tilefab_input::{
 };
 #[cfg(feature = "tokio")]
 pub use tilefab_session::{
-    AfterClose, DEFAULT_OUTPUT_BUDGET, Session, SessionEvent, SessionOptions, SessionWriter,
-    StatusRow,
+    AfterClose, DEFAULT_OUTPUT_BUDGET, Session, SessionEvent, SessionOptions, SessionStatus,
+    SessionWriter, StatusRow,
 };
 #[cfg(all(feature = "tokio", feature = "testing"))]
-pub use tilefab_session::{CapturedLines, SimulatedTerminal};
+pub use tilefab_session::{CapturedLines, CapturedStatus, SimulatedTerminal, StatusUpdate};
 #[cfg(feature = "signals")]
 pub use tilefab_session::{FORCE_EXIT_GRACE, SecondSignal, Signal};
 pub use tilefab_term::{

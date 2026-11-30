@@ -13,8 +13,8 @@ repository.workspace = true
 signals = ["tokio/signal", "tokio/rt"]
 # `StatusRow::Widget`: line widgets in the status area.
 widget = ["dep:tilefab-widget"]
-# `SessionWriter::capture` and `Session::open_simulated`: the session without a terminal,
-# for tests. Enable it in dev-dependencies only.
+# `SessionWriter::capture`, `SessionStatus::capture` and `Session::open_simulated`: the
+# session without a terminal, for tests. Enable it in dev-dependencies only.
 testing = ["tilefab-term/testing"]
 
 [dependencies]

@@ -11,6 +11,8 @@ Scenarios:
     `quit` finishes the session, prints its message and restores cooked mode;
   * `status`: two tasks drawn as status rows (line widgets) above the prompt; each prints its
     last line and leaves the status area in one frame, without a blank row;
+  * `ticker`: a thread drives a `ticker` status row through a `SessionStatus`; the row changes
+    while no key is typed, and the prompt stays usable meanwhile (edited line, response);
   * `signals` (Unix): SIGTERM gives `Terminated`, the program finishes normally and exits
     with 143; a second SIGTERM 1.5 s later, during a deliberately slow shutdown, exits with
     143 within 1 s, cooked mode restored; two SIGTERM sent together do not force the exit;
@@ -134,6 +136,39 @@ def scenario_status(rows: int, cols: int, prefill: int) -> list:
     return check.failures
 
 
+def ticker_row(term: Term) -> str:
+    rows = [line for line in term.screen_lines() if line.startswith("ticker")]
+    return rows[-1] if rows else ""
+
+
+def scenario_ticker(rows: int, cols: int, prefill: int) -> list:
+    """A status row updated by a background thread keeps moving while no key is typed, and the
+    prompt stays usable while it moves."""
+    check = Check()
+    term = launch(rows, cols, prefill, ["--quiet", "--ticker"])
+    seen = set()
+    for _ in range(6):
+        term.run_for(0.3)
+        seen.add(ticker_row(term))
+    seen.discard("")
+    check.ok(len(seen) >= 3, "the ticker row did not change without input: %r" % sorted(seen))
+    check.ok(all("%" in row for row in seen), "no progress in the ticker row: %r" % sorted(seen))
+    term.send("hel")
+    term.run_for(0.6)
+    check.ok(prompt_row(term) == "> hel", "edited line while the row moves: %r" % prompt_row(term))
+    lines = term.screen_lines()
+    p = max(i for i, line in enumerate(lines) if line.startswith(">"))
+    check.ok(lines[p - 1].startswith("ticker"), "the ticker row is not right above the prompt: %r" % lines[max(0, p - 2) : p + 1])
+    term.send("lo\r")
+    check.ok(term.wait_for("you typed: hello"), "no response to the submitted line")
+    term.send("quit\r")
+    check.ok(term.wait_exit(5.0) == 0, "the program did not quit")
+    check.ok(not any(line.startswith("ticker") for line in term.screen_lines()), "the ticker row is left on screen after quit")
+    check.ok(cooked(term), "terminal left in raw mode")
+    term.close()
+    return check.failures
+
+
 def scenario_signals(rows: int, cols: int, prefill: int) -> list:
     check = Check()
     quiet = ["--quiet"]
@@ -222,7 +257,7 @@ def main() -> int:
         print("%s not found: run `cargo build -p tilefab --example session --features signals`" % BIN, file=sys.stderr)
         return 2
     total = 0
-    for name, fn in [("session", scenario_session), ("status", scenario_status), ("signals", scenario_signals)]:
+    for name, fn in [("session", scenario_session), ("status", scenario_status), ("ticker", scenario_ticker), ("signals", scenario_signals)]:
         print("  %s (%dx%d, prefill=%d)" % (name, args.rows, args.cols, args.prefill))
         failures = fn(args.rows, args.cols, args.prefill)
         total += len(failures)
