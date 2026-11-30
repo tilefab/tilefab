@@ -98,6 +98,7 @@ mod composition;
 mod entry;
 mod format;
 mod layout;
+pub mod symbols;
 #[cfg(test)]
 mod tests;
 mod time;

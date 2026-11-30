@@ -375,6 +375,48 @@ fn update(row: &mut LineWidget, percent: f64, step: &str) -> Result<(), UpdateEr
 }
 ```
 
+**Ready-made symbols.** The `symbols` module has sets of symbols named after their shape, to
+give to `symbols` with `.map(Entry::new)`. Index 0 is the initial state (for a pair, "no"; for a
+spinner, its first frame), and all the symbols of a set have the same width, so the row does not
+move when the state changes. The sets marked *ambiguous* are counted as 1 column, but some fonts
+draw them 2 columns wide.
+
+| Set | Symbols | Width |
+|---|---|---|
+| `CIRCLES_4`, `SQUARES_4` | 🔴 🟠 🟡 🟢, 🟥 🟧 🟨 🟩 | 2 |
+| `CIRCLES_3`, `SQUARES_3` | 🔴 🟡 🟢, 🟥 🟨 🟩 | 2 |
+| `CIRCLES_3_ORANGE`, `SQUARES_3_ORANGE` | 🔴 🟠 🟢, 🟥 🟧 🟩 | 2 |
+| `MOON_5` | 🌑 🌒 🌓 🌔 🌕 | 2 |
+| `CLOCK_4`, `CLOCK_6` | 🕛 🕒 🕕 🕘, 🕛 🕑 🕓 🕕 🕗 🕙 | 2 |
+| `HOURGLASS` | ⏳ ⌛ | 2 |
+| `MEDIA` | ⏹️ ▶️ ⏸️ (stopped, playing, paused) | 2 |
+| `NEUTRAL_CIRCLES` | ⚪ ⚫ 🔵 🟣 🟤 (categories, not a progression) | 2 |
+| `CROSS_CIRCLE`, `CROSS_CHECK_EMOJI`, `BOX_CHECK` | ❌ ⭕️, ❌ ✅, ⬜ ✅ | 2 |
+| `SEVERITY` | ℹ️ ⚠️ ⛔ | 2 |
+| `CROSS_CHECK`, `TEXT_CROSS_CHECK` | ✘ ✔︎, ✗ ✓ | 1 |
+| `FULLWIDTH_DIGITS` | ０ １ … ９ | 2 |
+| `DICE` | ⚀ ⚁ … ⚅ (index 0 is ⚀) | 1 |
+| `SUPERSCRIPT_DIGITS`, `SUBSCRIPT_DIGITS` | ⁰ ¹ … ⁹, ₀ ₁ … ₉ | 1 (¹ to ⁴ and ₁ to ₄ ambiguous) |
+| `CIRCLED_DIGITS`, `NEGATIVE_CIRCLED_DIGITS` | ⓪ ① … ⑨, ⓿ ❶ … ❾ | 1, ambiguous |
+| `DOUBLE_CIRCLED_DIGITS` | ⓵ ⓶ … ⓽ (no zero in Unicode: index 0 is ⓵) | 1, ambiguous |
+| `PIE_5` | ○ ◔ ◑ ◕ ● | 1 (○ ◑ ● ambiguous) |
+| `VERTICAL_BARS_8`, `HORIZONTAL_BARS_8` | ▁ ▂ … █, ▏ ▎ … █ | 1, ambiguous |
+| `ARROWS_5`, `TRIANGLES` | ↓ ↘ → ↗ ↑, ▼ ▶︎ ▲ (falling to rising) | 1, ambiguous |
+| `STARS`, `HEARTS` | ☆ ★, ♡ ♥︎ | 1, ambiguous |
+| `BRAILLE_SPINNER`, `QUARTER_SPINNER` | ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏, ◴ ◷ ◶ ◵ (cycles: step them at each tick) | 1 |
+
+```rust
+use tilefab::{BuildError, Entry, LineWidget, symbols};
+
+fn state_row() -> Result<LineWidget, BuildError> {
+    // 🔴 waiting, 🟠 running, 🟡 almost done, 🟢 done.
+    LineWidget::builder("S B0 L")
+        .symbols(symbols::CIRCLES_4.map(Entry::new))
+        .barriers([Entry::new(" ")])
+        .build()
+}
+```
+
 **Layout.** The row is laid out again at every draw, at the width it gets. The extra columns
 go to an elastic `L`, otherwise to an elastic `I`. When the row is too wide, `L` and `I` shrink
 first (down to 2 columns, a cut text ends with `…`), then the names, then the last components
@@ -1104,6 +1146,8 @@ the viewport before scrolling, for terminals that handle the rest poorly. Choose
   them.
 - **Emoji width** is computed with `unicode-width`. Some terminals display complex sequences
   (emoji with modifiers, flags) with another width, which shifts the rest of the row.
+  Some sets of `symbols` (circled digits, bars…) are of ambiguous width: counted as 1 column,
+  they are drawn wider by some fonts.
 - **After a panic**, the viewport stays on screen above the report; the terminal itself is
   restored.
 - **Huge screens.** At most `MAX_SCREEN_WIDTH` × `MAX_SCREEN_HEIGHT` cells (2048 × 1024) are drawn;

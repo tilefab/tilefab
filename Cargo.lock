@@ -654,6 +654,7 @@ dependencies = [
  "stats_alloc",
  "tilefab-core",
  "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
