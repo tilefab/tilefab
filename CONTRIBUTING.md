@@ -38,7 +38,7 @@ In the demo, a single UI loop owns the `Terminal`; nothing else writes to stdout
 | `apps/quickstart/src/main.rs` | the program of `crates/tilefab/QUICKSTART.md`; its test checks that the quickstart and both READMEs show it verbatim |
 | `crates/tilefab-*`, `crates/tilefab` | the library: see below |
 | `crates/tilefab/examples/` | `fullscreen.rs` (full screen), `inline.rs` (variable-height viewport), `panic_report.rs` (a panic in the render function after a resize, for `check_default_terminal.py`), `session.rs` (the prompt session, for `check_session.py`) and `cell_alloc.rs` (allocations and time per frame: `cargo run --release --example cell_alloc`) |
-| `tools/` | pty harness (`pty_harness.py`), checks (`check_app.py`, `check_inline.py`, `check_default_terminal.py`, `check_session.py`), video recording and analysis (`record_check.sh`, `frames_check.py`), release (`bump_version.sh`) |
+| `tools/` | pty harness (`pty_harness.py`), checks (`check_app.py`, `check_inline.py`, `check_default_terminal.py`, `check_session.py`), video recording and analysis (`record_check.sh`, `frames_check.py`), release (`bump_version.sh`, `check_version_bump.sh`) |
 
 ### The library: one Cargo workspace, one crate per layer
 
@@ -172,7 +172,11 @@ at a push: `tools/bump_version.sh` does the work, and needs
    and updates the `tilefab = "X.Y"` snippets of the documentation. It neither commits nor
    creates a branch: commit the bump with the change.
 3. Push the branch, open the pull request, and merge it with a green CI (where
-   `cargo semver-checks` fails if the level is too low).
+   `cargo semver-checks` fails if the level is too low). The `version` check
+   (`.github/workflows/version.yml`, running `tools/check_version_bump.sh`) fails a pull request
+   that changes the published crates (`crates/`, `apps/widget-demo/`, the root `Cargo.toml`)
+   without bumping the version; `tools/check_version_bump.sh` runs it locally. A change that
+   needs no release (a comment, a test) gets the `no-version-bump` label instead.
 4. From the up-to-date `main`: `tools/bump_version.sh --tag` creates the annotated `vX.Y.Z` tag
    of the current version and pushes it.
 5. To publish on crates.io: `cargo publish --workspace --dry-run`, then

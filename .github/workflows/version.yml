@@ -1,0 +1,40 @@
+# Version bump check: a pull request that changes the published crates must bump the
+# workspace version (tools/check_version_bump.sh, which says how). The label
+# `no-version-bump` skips it, for a change that needs no release. Separate from ci.yml so
+# that adding or removing the label runs this check again, and not the whole CI.
+#
+# Pinned like ci.yml: actions by commit SHA. The checkout keeps the whole history, for the
+# merge base with the target branch.
+name: Version
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: version-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The branch name goes through the environment, never into the script text.
+      - name: Check the version bump
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'no-version-bump') }}
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: tools/check_version_bump.sh "$BASE"
+
+      - name: Skipped by the no-version-bump label
+        if: ${{ contains(github.event.pull_request.labels.*.name, 'no-version-bump') }}
+        run: echo 'The no-version-bump label is set, no version bump required.'
