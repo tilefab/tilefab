@@ -3,7 +3,7 @@
 
 use tilefab::{
     BuildError, Color, Entry, LineWidget, Modifier, Rank, Style, WallTime, Warning, grapheme_width,
-    str_width,
+    str_width, symbols,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -47,7 +47,7 @@ fn gray() -> Style {
 
 /// `S`: one symbol per [`State`].
 fn symbols() -> [Entry; 4] {
-    ["🔴", "🟠", "🟡", "🟢"].map(Entry::new)
+    symbols::CIRCLES_4.map(Entry::new)
 }
 
 /// `K`: one keyword per [`State`].

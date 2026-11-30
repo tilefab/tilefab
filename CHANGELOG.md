@@ -7,6 +7,14 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `symbols` module (`tilefab-widget`, re-exported by `tilefab`): ready-made sets of symbols for
+  the `symbols` list of a `LineWidget`, named after their shape (`CIRCLES_4`, `MOON_5`,
+  `CLOCK_6`, `BOX_CHECK`, `SEVERITY`, `MEDIA`, `CIRCLED_DIGITS`, `PIE_5`, `ARROWS_5`,
+  `BRAILLE_SPINNER`…), index 0 being the initial state; every set has a single width, and the
+  sets of ambiguous width say so, both checked by the tests.
+
 ## [0.1.97] - 2026-11-29
 
 ## [0.1.96] - 2026-11-29

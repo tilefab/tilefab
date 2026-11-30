@@ -57,5 +57,5 @@ pub use tilefab_term::{
 pub use tilefab_widget::{
     BuildError, DEFAULT_TARGET_WIDTH, Entry, EntryProblem, LineWidget, LineWidgetBuilder, ListName,
     MAX_ENTRIES, MAX_NAMES, MAX_VALUE_DECIMALS, Rank, TimeField, TokenProblem, UpdateError,
-    ValueShape, WallTime, Warning,
+    ValueShape, WallTime, Warning, symbols,
 };
