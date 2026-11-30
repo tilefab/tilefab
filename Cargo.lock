@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-session"
-version = "0.1.99"
+version = "0.1.100"
 dependencies = [
  "crossterm",
  "tilefab-core",

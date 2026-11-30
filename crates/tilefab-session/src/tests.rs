@@ -648,10 +648,12 @@ fn a_line_widget_as_a_status_row() {
         .unwrap();
     widget.set_progress(50.0).unwrap();
     session.set_status(vec![widget.into()]);
-    wait_until("the widget", || {
-        terminal.screen_lines()[0] == "build █████░░░░░  50%"
+    // Both rows in one wait: the owner thread may still be drawing the prompt row when the
+    // widget row is already there.
+    wait_until("the widget and the prompt", || {
+        let screen = terminal.screen_lines();
+        screen[0] == "build █████░░░░░  50%" && screen[1] == ">"
     });
-    assert_eq!(terminal.screen_lines()[1], ">");
     session.finish_blocking(None).unwrap();
 }
 
