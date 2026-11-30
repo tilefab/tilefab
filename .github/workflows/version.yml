@@ -37,4 +37,4 @@ jobs:
 
       - name: Skipped by the no-version-bump label
         if: ${{ contains(github.event.pull_request.labels.*.name, 'no-version-bump') }}
-        run: echo "The no-version-bump label is set: no version bump required."
+        run: echo 'The no-version-bump label is set, no version bump required.'
