@@ -7,6 +7,26 @@ break the API).
 
 ## [Unreleased]
 
+## [0.1.99] - 2026-11-30
+
+### Added
+
+- `SessionStatus` (`tilefab-session`, re-exported by `tilefab`), from `Session::status()`: a
+  `Clone + Send + Sync` handle that replaces the status rows from any thread or task (`set`,
+  `print_and_set`, `clear`), in order with the output, without going through the code that
+  awaits the session's events. After `finish`, `set` and `clear` do nothing. With the
+  `testing` feature, `SessionStatus::capture()` gives a handle and its `CapturedStatus`
+  updates (`StatusUpdate`). The `session` example drives its rows this way (`--ticker` adds
+  a row that moves without input), checked by `tools/check_session.py`.
+
+### Changed
+
+- Pending status updates are coalesced: a new set of rows replaces the previous one when the
+  session has not drawn it yet and no output was queued in between, so frequent refreshes no
+  longer pile up stale frames. `print_and_set_status` now counts its lines in the output
+  budget, like a `SessionWriter`. `tools/record_check.sh` passes extra arguments to its
+  command.
+
 ## [0.1.98] - 2026-11-30
 
 ### Added
@@ -125,7 +145,8 @@ First release. The changes made before it, while nothing was published, are in t
   `tilefab::guide` modules; their examples are compiled and run as doctests.
 - `widget-demo`: a demo application, `cargo install widget-demo`.
 
-[Unreleased]: https://github.com/tilefab/tilefab/compare/v0.1.98...HEAD
+[Unreleased]: https://github.com/tilefab/tilefab/compare/v0.1.99...HEAD
+[0.1.99]: https://github.com/tilefab/tilefab/compare/v0.1.98...v0.1.99
 [0.1.98]: https://github.com/tilefab/tilefab/compare/v0.1.97...v0.1.98
 [0.1.97]: https://github.com/tilefab/tilefab/compare/v0.1.96...v0.1.97
 [0.1.96]: https://github.com/tilefab/tilefab/compare/v0.1.95...v0.1.96

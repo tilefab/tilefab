@@ -42,7 +42,7 @@ tokio = ["input", "dep:tilefab-session"]
 signals = ["tokio", "tilefab-session/signals"]
 # Hooks for tests of the terminal layer (`Backend::with_fixed`, `Terminal::backend_mut`…):
 # see the `testing` feature of `tilefab-term`; with `tokio`, the session without a terminal
-# (`SessionWriter::capture`, `Session::open_simulated`). Enable it in dev-dependencies only.
+# (`SessionWriter::capture`, `SessionStatus::capture`, `Session::open_simulated`). Enable it in dev-dependencies only.
 testing = ["tilefab-term/testing", "tilefab-session?/testing"]
 
 [dependencies]

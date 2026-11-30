@@ -655,6 +655,94 @@ fn a_line_widget_as_a_status_row() {
     session.finish_blocking(None).unwrap();
 }
 
+#[cfg(feature = "widget")]
+#[test]
+fn a_background_task_updates_its_row_while_the_session_waits_for_input() {
+    use tilefab_widget::{Entry, LineWidget};
+    let (mut session, terminal) =
+        Session::open_simulated(SessionOptions::new("> "), Size::new(30, 10)).unwrap();
+    let terminal = Arc::new(terminal);
+    let status = session.status();
+    let screen = Arc::clone(&terminal);
+    runtime().block_on(async move {
+        let task = tokio::spawn(async move {
+            let mut widget = LineWidget::builder("N B0 I10 B0 P")
+                .names([Entry::new("scan")])
+                .barriers([Entry::new(" ")])
+                .build()
+                .unwrap();
+            let mut seen = Vec::new();
+            for percent in [20.0, 60.0, 100.0] {
+                widget.set_progress(percent).unwrap();
+                status.set(vec![widget.clone().into()]);
+                let start = Instant::now();
+                loop {
+                    let row = screen.screen_lines()[0].clone();
+                    if row.ends_with(&format!("{percent:3}%")) {
+                        seen.push(row);
+                        break;
+                    }
+                    assert!(start.elapsed() < Duration::from_secs(10), "row: {row:?}");
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+            // Only now does the session get an input event.
+            type_text(&screen, "ok");
+            screen.push(key(KeyCode::Enter));
+            seen
+        });
+        // No key until the task is done: the rows changed while this awaited.
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::Line("ok".into())
+        );
+        let seen = task.await.unwrap();
+        assert_eq!(
+            seen,
+            [
+                "scan ██░░░░░░░░  20%",
+                "scan ██████░░░░  60%",
+                "scan ██████████ 100%"
+            ]
+        );
+        session.finish(None).await.unwrap();
+    });
+}
+
+#[test]
+fn a_status_handle_outliving_its_session_queues_nothing() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::StatusRow;
+    let (session, _terminal) = open(SessionOptions::new("> "));
+    let shared = Arc::clone(session.shared());
+    let status = session.status();
+    let stop = Arc::new(AtomicBool::new(false));
+    let ticker = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut i = 0_u64;
+            while !stop.load(Ordering::SeqCst) {
+                status.set(vec![StatusRow::Line(Line::from(format!("tick {i}")))]);
+                i += 1;
+            }
+            status.clear();
+            i
+        })
+    };
+    wait_until("a few ticks", || {
+        !shared.lock().items.is_empty() || ticker.is_finished()
+    });
+    drop(session);
+    // The ticker keeps going after the session ended: nothing is queued any more.
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(shared.lock().items.is_empty());
+    stop.store(true, Ordering::SeqCst);
+    let ticks = ticker.join().expect("the ticker panicked");
+    assert!(ticks > 0);
+    assert!(shared.lock().items.is_empty());
+}
+
 /// Completes the word after `lib ` with a subcommand.
 struct LibCommands;
 

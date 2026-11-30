@@ -5,10 +5,12 @@
 //! cargo run -p tilefab --example session --features signals
 //! ```
 //!
-//! A thread prints a `tick` line every 500 ms while you type (`--quiet` turns it off).
-//! Commands: `task <name>` (a task of about two seconds, shown as a status row above the
-//! prompt, which prints a last line when it ends), `clear`, `quit`; any other line is echoed
-//! back. Ctrl+C abandons the line (and
+//! A thread prints a `tick` line every 500 ms while you type (`--quiet` turns it off), and with
+//! `--ticker` another one drives a `ticker` status row that keeps moving while no key is typed.
+//! Commands: `task <name>` (a task of about two seconds in a thread, shown as a status row
+//! above the prompt, which prints a last line when it ends), `clear`, `quit`; any other line
+//! is echoed back. The threads update their rows through a `SessionStatus`, without going
+//! through the event loop. Ctrl+C abandons the line (and
 //! quits on an empty one), Ctrl+D quits, the resizes are reported. With the `signals` feature, SIGTERM and SIGHUP end it through the same
 //! shutdown, and it exits with the signal's code. `TILEFAB_SESSION_SLOW_EXIT=<ms>` makes the
 //! shutdown after a signal take that long (to try a second signal), and
@@ -18,20 +20,20 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::mpsc::UnboundedSender;
-
-use tilefab::{AfterClose, Line, Session, SessionEvent, SessionOptions, StatusRow};
+use tilefab::{AfterClose, Line, Session, SessionEvent, SessionOptions, SessionStatus, StatusRow};
 
 fn main() -> io::Result<()> {
     let quiet = std::env::args().any(|arg| arg == "--quiet");
+    let ticker = std::env::args().any(|arg| arg == "--ticker");
     // The session itself needs no runtime; the `signals` feature listens to the signals on
     // the current one, with its I/O driver.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let code = runtime.block_on(run(quiet))?;
+    let code = runtime.block_on(run(quiet, ticker))?;
     // `println!` would panic on a terminal that went away (SIGHUP).
     let _ = writeln!(io::stdout(), "finished");
     if let Some(code) = code {
@@ -40,33 +42,55 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
-/// A task of about two seconds, in a thread: its progress, then `None` when it ends.
-fn start_task(name: &str, progress: UnboundedSender<(String, Option<u8>)>) {
+/// The status rows shared by the threads: the progress of each running task, drawn through a
+/// [`SessionStatus`] by whichever thread changed it.
+#[derive(Clone)]
+struct Progress {
+    tasks: Arc<Mutex<BTreeMap<String, u8>>>,
+    status: SessionStatus,
+}
+
+impl Progress {
+    /// The progress of `name`; when it ends (`None`), its last line and the removal of its
+    /// row, in the same frame.
+    fn update(&self, name: &str, percent: Option<u8>) {
+        // Locked while queueing: the last update queued holds every row.
+        let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(percent) = percent {
+            tasks.insert(name.to_string(), percent);
+            self.status.set(status_rows(&tasks));
+        } else {
+            tasks.remove(name);
+            // An error means that the session is over (`AfterClose::Discard`).
+            let _ = self
+                .status
+                .print_and_set(&format!("task {name} done"), status_rows(&tasks));
+        }
+    }
+}
+
+/// A task of about two seconds, in a thread that shows its progress.
+fn start_task(name: &str, progress: Progress) {
     let name = name.to_string();
     std::thread::spawn(move || {
         for percent in (0..=100).step_by(5) {
-            let _ = progress.send((name.clone(), Some(percent)));
+            progress.update(&name, Some(percent));
             std::thread::sleep(Duration::from_millis(100));
         }
-        let _ = progress.send((name, None));
+        progress.update(&name, None);
     });
 }
 
-/// The progress of a task in the status rows; when it ends (`None`), its last line and the
-/// removal of its row, in the same frame.
-fn show_progress(
-    session: &Session,
-    tasks: &mut BTreeMap<String, u8>,
-    name: String,
-    percent: Option<u8>,
-) {
-    if let Some(percent) = percent {
-        tasks.insert(name, percent);
-        session.set_status(status_rows(tasks));
-    } else {
-        tasks.remove(&name);
-        session.print_and_set_status(&format!("task {name} done"), status_rows(tasks));
-    }
+/// The `ticker` row: a progress that goes round every five seconds, updated every 250 ms by
+/// its own thread whatever the event loop does. Once the session is over, its updates do
+/// nothing, and the thread ends with the process.
+fn start_ticker(progress: Progress) {
+    std::thread::spawn(move || {
+        for step in (0..20).cycle() {
+            progress.update("ticker", Some(step * 5));
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    });
 }
 
 /// One status row per task: a line widget (name, bar, percentage) with the `widget` feature.
@@ -89,7 +113,7 @@ fn status_rows(tasks: &BTreeMap<String, u8>) -> Vec<StatusRow> {
 }
 
 /// The session; the exit code of the signal that ended it, if any.
-async fn run(quiet: bool) -> io::Result<Option<i32>> {
+async fn run(quiet: bool, ticker: bool) -> io::Result<Option<i32>> {
     let prompt = Line::from_ansi("\x1b[1;32m>\x1b[0m ");
     let Some(mut session) =
         Session::open(SessionOptions::new(prompt).after_close(AfterClose::Discard))?
@@ -115,25 +139,21 @@ async fn run(quiet: bool) -> io::Result<Option<i32>> {
         expect(unused_mut, reason = "only a signal sets the exit code")
     )]
     let mut exit_code = None;
-    // The running tasks and their progress, reported by their threads.
-    let (progress_tx, mut progress) =
-        tokio::sync::mpsc::unbounded_channel::<(String, Option<u8>)>();
-    let mut tasks: BTreeMap<String, u8> = BTreeMap::new();
+    let progress = Progress {
+        tasks: Arc::default(),
+        status: session.status(),
+    };
+    if ticker {
+        start_ticker(progress.clone());
+    }
     loop {
-        let event = tokio::select! {
-            event = session.next_event() => event,
-            Some((name, percent)) = progress.recv() => {
-                show_progress(&session, &mut tasks, name, percent);
-                continue;
-            }
-        };
-        match event {
+        match session.next_event().await {
             Ok(SessionEvent::Line(line)) => match line.trim() {
                 "quit" => break,
                 "clear" => session.clear_screen(),
                 "" => {}
                 command if command.starts_with("task ") => {
-                    start_task(command["task ".len()..].trim(), progress_tx.clone());
+                    start_task(command["task ".len()..].trim(), progress.clone());
                 }
                 other => writeln!(out, "you typed: {other}")?,
             },

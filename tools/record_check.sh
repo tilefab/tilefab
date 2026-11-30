@@ -4,10 +4,11 @@
 # macOS prerequisites, granted once by hand: "Screen Recording" for the terminal running this
 # script, and "Automation" for `osascript`.
 #
-#   tools/record_check.sh <terminal|iterm> <scenario> [command]
+#   tools/record_check.sh <terminal|iterm> <scenario> [command [args…]]
 #
 #   scenario   file name in tools/scenarios/ (without .scn) or path to a .scn file
 #   command    program to launch (default: target/debug/widget-demo)
+#   args       its arguments: plain words such as flags (no quoting)
 #
 # Output: target/recordings/<date>-<terminal>-<scenario>.mov and .log (timestamped log).
 # Then:  tools/.venv/bin/python tools/frames_check.py <video>.mov --log <video>.log
@@ -38,6 +39,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TERM_NAME="${1:-}"
 SCENARIO="${2:-}"
 COMMAND="${3:-$ROOT/target/debug/widget-demo}"
+ARGS="${*:4}"
 # The command runs with TILEFAB_HISTORY= (no history file): recordings never touch the
 # user's history.
 COLS="${COLS:-100}"
@@ -118,7 +120,7 @@ tell application "Terminal"
     set w to front window
     set position of w to {80, 60}
     delay 0.5
-    do script "clear; TILEFAB_HISTORY= exec '$COMMAND'" in t
+    do script "clear; TILEFAB_HISTORY= exec '$COMMAND' $ARGS" in t
     set b to bounds of w
     return "" & (item 1 of b) & "," & (item 2 of b) & "," & ((item 3 of b) - (item 1 of b)) & "," & ((item 4 of b) - (item 2 of b))
 end tell
@@ -135,7 +137,7 @@ iterm_open() {
 tell application "iTerm"
     activate
     set w to (create window with profile "$PROFILE")
-    tell current session of w to write text "clear; TILEFAB_HISTORY= exec '$COMMAND'"
+    tell current session of w to write text "clear; TILEFAB_HISTORY= exec '$COMMAND' $ARGS"
     delay 0.5
     set b to bounds of w
     return "" & (item 1 of b) & "," & (item 2 of b) & "," & ((item 3 of b) - (item 1 of b)) & "," & ((item 4 of b) - (item 2 of b))
@@ -173,7 +175,7 @@ screencapture -v -x -R"$X,$Y,$W,$H" "$VIDEO" &
 CAP=$!
 sleep 1.0
 T0="$(now)"
-log "launch $COMMAND"
+log "launch $COMMAND $ARGS"
 
 while IFS= read -r raw || [[ -n "$raw" ]]; do
     line="${raw%%#*}"

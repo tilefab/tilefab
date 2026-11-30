@@ -1,4 +1,8 @@
-//! [`StatusRow`]: the rows a session draws between the output and the prompt.
+//! [`StatusRow`]: the rows a session draws between the output and the prompt, and
+//! [`SessionStatus`]: the cloneable handle that replaces them.
+
+use std::io;
+use std::sync::Arc;
 
 use tilefab_core::buffer::Buffer;
 use tilefab_core::layout::Rect;
@@ -8,7 +12,8 @@ use tilefab_core::widget::Widget;
 
 /// One row of the status area of a [`Session`](crate::Session): live information (a task
 /// and its progress, a counter) drawn between the output and the prompt, and redrawn at every
-/// frame. Set them with [`Session::set_status`](crate::Session::set_status).
+/// frame. Set them with [`Session::set_status`](crate::Session::set_status), or from any thread
+/// or task with a [`SessionStatus`].
 #[non_exhaustive]
 #[derive(Debug, Clone)]
 #[cfg_attr(
@@ -49,6 +54,110 @@ impl StatusRow {
             Self::Widget(widget) => widget.render(area, buf),
         }
     }
+}
+
+/// Cloneable handle replacing the status rows of a [`Session`](crate::Session):
+/// `Clone + Send + Sync + 'static`, usable from any thread or task, so that background work
+/// updates its rows without going through the code that awaits the input events.
+///
+/// Its rules:
+///
+/// 1. **In order with the output.** An update is queued in the same queue as the output of
+///    the [`SessionWriter`](crate::SessionWriter)s: it is applied after the lines queued before
+///    it, whatever thread queued them.
+/// 2. **Latest wins.** [`set`](Self::set) replaces the last queued item when that item is a
+///    status update without lines that the session has not taken yet; otherwise it queues a
+///    new one. Pending row sets are therefore bounded by the output queued between them, which
+///    the [`output_budget`](crate::SessionOptions::output_budget) already limits. No output
+///    line is dropped, and neither is an update carrying lines
+///    ([`print_and_set`](Self::print_and_set)).
+/// 3. **Never waits for rows.** [`set`](Self::set) and [`clear`](Self::clear) never wait for
+///    the terminal. [`print_and_set`](Self::print_and_set) counts its lines in the output
+///    budget and waits like a writer (`SessionWriter` rule 4).
+/// 4. **During and after the close.** While [`Session::finish`](crate::Session::finish)
+///    restores the terminal and after the session ended, [`set`](Self::set) and
+///    [`clear`](Self::clear) do nothing: a handle kept by a background task cannot grow the
+///    queue of a closed session. [`print_and_set`](Self::print_and_set) treats its text like a
+///    `SessionWriter` write (rule 5) and drops the rows.
+/// 5. It holds no reference to the terminal: it can outlive the session.
+///
+/// The layout of the rows is that of [`Session::set_status`](crate::Session::set_status).
+#[derive(Clone)]
+pub struct SessionStatus {
+    shared: Arc<crate::shared::Shared>,
+}
+
+impl SessionStatus {
+    pub(crate) fn new(shared: Arc<crate::shared::Shared>) -> Self {
+        Self { shared }
+    }
+
+    /// Replace the status rows from the next frame on, in order with the output queued
+    /// before this call (see the rules of [`SessionStatus`]).
+    pub fn set(&self, rows: Vec<StatusRow>) {
+        self.shared.set_status(rows);
+    }
+
+    /// Print `text` (its lines, filtered like a [`SessionWriter`](crate::SessionWriter)'s)
+    /// then replace the rows, in the same frame: the printed lines fill the rows the status
+    /// area gives back, so a finished task prints its last line and leaves the status area at
+    /// once, without a blank row.
+    ///
+    /// # Errors
+    ///
+    /// The errors of a `SessionWriter` write after the session closed (rule 4).
+    pub fn print_and_set(&self, text: &str, rows: Vec<StatusRow>) -> io::Result<()> {
+        self.shared.print_and_set_status(split_lines(text), rows)
+    }
+
+    /// Remove every status row; the same as `set(Vec::new())`.
+    pub fn clear(&self) {
+        self.set(Vec::new());
+    }
+
+    /// A handle not connected to a terminal, and the receiving end that yields each update.
+    /// It does not coalesce: each call yields one update, so that a test can check the
+    /// sequence it produced.
+    ///
+    /// ```
+    /// use tilefab_core::text::Line;
+    /// use tilefab_session::{SessionStatus, StatusRow};
+    ///
+    /// let (status, mut updates) = SessionStatus::capture();
+    /// status.set(vec![StatusRow::Line(Line::from("indexing"))]);
+    /// status.print_and_set("indexed: 3 files", Vec::new()).unwrap();
+    /// assert_eq!(updates.try_next().unwrap().rows.len(), 1);
+    /// let done = updates.try_next().unwrap();
+    /// assert_eq!(done.lines[0].spans[0].content, "indexed: 3 files");
+    /// assert!(done.rows.is_empty());
+    /// assert!(updates.try_next().is_none());
+    /// ```
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn capture() -> (SessionStatus, crate::testing::CapturedStatus) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut shared = crate::shared::Shared::new(usize::MAX, crate::AfterClose::Discard);
+        shared.status_capture = Some(sender);
+        (
+            SessionStatus::new(Arc::new(shared)),
+            crate::testing::CapturedStatus::new(receiver),
+        )
+    }
+}
+
+impl std::fmt::Debug for SessionStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionStatus").finish_non_exhaustive()
+    }
+}
+
+/// The lines of `text`: one final `\n` ignored, a `\r` before each `\n` removed.
+pub(crate) fn split_lines(text: &str) -> Vec<String> {
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+        .collect()
 }
 
 /// How the status rows are laid out: how many are drawn, and how many are summarized on a
