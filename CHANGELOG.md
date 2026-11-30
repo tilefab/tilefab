@@ -7,6 +7,8 @@ break the API).
 
 ## [Unreleased]
 
+## [0.1.98] - 2026-11-30
+
 ### Added
 
 - `symbols` module (`tilefab-widget`, re-exported by `tilefab`): ready-made sets of symbols for
@@ -123,7 +125,8 @@ First release. The changes made before it, while nothing was published, are in t
   `tilefab::guide` modules; their examples are compiled and run as doctests.
 - `widget-demo`: a demo application, `cargo install widget-demo`.
 
-[Unreleased]: https://github.com/tilefab/tilefab/compare/v0.1.97...HEAD
+[Unreleased]: https://github.com/tilefab/tilefab/compare/v0.1.98...HEAD
+[0.1.98]: https://github.com/tilefab/tilefab/compare/v0.1.97...v0.1.98
 [0.1.97]: https://github.com/tilefab/tilefab/compare/v0.1.96...v0.1.97
 [0.1.96]: https://github.com/tilefab/tilefab/compare/v0.1.95...v0.1.96
 [0.1.95]: https://github.com/tilefab/tilefab/compare/v0.1.94...v0.1.95
