@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossterm",
  "stats_alloc",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proptest",
  "unicode-segmentation",
@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-demo"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "color-eyre",
  "fastrand",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-input"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossterm",
  "libc",
@@ -630,14 +630,14 @@ dependencies = [
 
 [[package]]
 name = "tilefab-quickstart"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "tilefab",
 ]
 
 [[package]]
 name = "tilefab-session"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossterm",
  "tilefab-core",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-term"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossterm",
  "proptest",
@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-widget"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proptest",
  "stats_alloc",

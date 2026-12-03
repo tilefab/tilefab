@@ -26,7 +26,7 @@ edition = "2024"
 # `backtrace` / `gimli` / `addr2line` dependencies of the demo need 1.88. Checked by the
 # `msrv` job of .github/workflows/ci.yml.
 rust-version = "1.88"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/tilefab/tilefab"
 keywords = ["tui", "terminal", "crossterm", "inline", "viewport"]
 categories = ["command-line-interface"]

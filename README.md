@@ -103,4 +103,4 @@ To report a vulnerability privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT: see [LICENSE](LICENSE).
+Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

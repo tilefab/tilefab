@@ -207,5 +207,7 @@ depend on a single account.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the MIT license of the
-project: see [LICENSE](LICENSE).
+tilefab is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
+option. Unless you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in tilefab by you, as defined in the Apache-2.0 license, shall be dual licensed as
+above, without any additional terms or conditions.

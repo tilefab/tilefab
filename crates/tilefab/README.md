@@ -126,4 +126,4 @@ built and tested in CI but not tried in a real terminal yet.
 
 ## License
 
-MIT, see [LICENSE](https://github.com/tilefab/tilefab/blob/main/LICENSE).
+Licensed under either of [MIT](https://github.com/tilefab/tilefab/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/tilefab/tilefab/blob/main/LICENSE-APACHE), at your option.

@@ -9,6 +9,11 @@ break the API).
 
 ## [Unreleased]
 
+### Changed
+
+- Every crate is licensed under either of MIT or Apache-2.0, at the user's option, instead of
+  MIT only (`LICENSE-MIT` and `LICENSE-APACHE`). Version 0.1.0 stays under MIT.
+
 ## [0.1.0] - 2026-12-03
 
 First publication on crates.io, every crate at 0.1.0: `tilefab-core`, `tilefab-term`,

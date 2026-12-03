@@ -55,11 +55,12 @@ step cargo deny --locked --manifest-path fuzz/Cargo.toml check
 # The library crates, in the order of their dependencies.
 LIBRARIES=(-p tilefab-core -p tilefab-term -p tilefab-widget -p tilefab-input -p tilefab-session -p tilefab)
 
-# Packaging: each published crate (the libraries and the two applications) is built from its own archive,
-# as `cargo publish` will do (files read by `include_str!`, the `LICENSE` links, versions of
-# the path dependencies). Cargo packages the workspace crates together, so a crate whose
-# dependencies are not on crates.io yet is checked too. `--allow-dirty`: the check also runs
-# on a work in progress; `cargo publish` itself still refuses uncommitted changes.
+# Packaging: each published crate (the libraries and the two applications) is built from its
+# own archive, as `cargo publish` will do (files read by `include_str!`, the `LICENSE-MIT` and
+# `LICENSE-APACHE` links, versions of the path dependencies). Cargo packages the workspace
+# crates together, so a crate whose dependencies are not on crates.io yet is checked too.
+# `--allow-dirty`: the check also runs on a work in progress; `cargo publish` itself still
+# refuses uncommitted changes.
 # It needs the network (the crates.io index).
 step cargo package --locked --allow-dirty "${LIBRARIES[@]}" -p tilefab-demo -p tilefab-quickstart
 
