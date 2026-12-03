@@ -9,6 +9,8 @@ break the API).
 
 ## [Unreleased]
 
+## [tilefab-term 0.1.2] - 2026-12-03
+
 ### Fixed
 
 - `tilefab-term`: an inline viewport no longer overwrites log lines while the terminal is being
@@ -91,5 +93,6 @@ history.
   progress bar at the bottom of the terminal, log lines above it.
 
 [Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.1...HEAD
+[tilefab-term 0.1.2]: https://github.com/tilefab/tilefab/compare/tilefab-term-v0.1.1...tilefab-term-v0.1.2
 [0.1.1]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.0...tilefab-v0.1.1
 [0.1.0]: https://github.com/tilefab/tilefab/releases/tag/tilefab-v0.1.0
