@@ -68,4 +68,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## License
 
-MIT: see [LICENSE](LICENSE).
+Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

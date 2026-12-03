@@ -40,8 +40,9 @@ crate = "libfuzzer-sys"
 allow = ["NCSA"]
 
 [licenses.private]
-# The workspace crates are not published (`publish = false`): skip checking their
-# own license (MIT, declared in the workspace `Cargo.toml`).
+# Crates that are never published (`publish = false`, the fuzz crate): skip checking their
+# own license. The published workspace crates are checked like any dependency
+# (`MIT OR Apache-2.0`, declared in the workspace `Cargo.toml`).
 ignore = true
 
 # Dependencies may only come from crates.io: no other registry, no git.
