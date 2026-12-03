@@ -127,6 +127,7 @@ fn warn(terminal: &mut DefaultTerminal, text: &str) {
 - The [guide](https://github.com/tilefab/tilefab/blob/main/crates/tilefab/GUIDE.md) covers everything else: several rows and a variable height, a prompt
   with history and completion, logs from `tracing`, background threads, fullscreen mode,
   running without a terminal, and tests.
-- This program is also in the repository, as `apps/quickstart`: `cargo run -p quickstart`.
+- This program is also in the repository, as `apps/tilefab-quickstart`: `cargo run -p tilefab-quickstart`,
+  or, without a clone, `cargo install tilefab-quickstart`.
 - `cargo run --example inline` shows a viewport that grows and shrinks, and the `tilefab-demo`
   application (`cargo run`) a complete program with tasks and a prompt.

@@ -13,7 +13,7 @@ Ground rules:
 - the documentation, the code comments and every message of the code are in English;
 - every example of `crates/tilefab/QUICKSTART.md` and `crates/tilefab/GUIDE.md` is compiled by
   `cargo test` (they are included in the `tilefab` crate documentation), and
-  `apps/quickstart/src/main.rs` must appear verbatim in the quickstart and both READMEs.
+  `apps/tilefab-quickstart/src/main.rs` must appear verbatim in the quickstart and both READMEs.
 
 ## Architecture
 
@@ -35,7 +35,7 @@ In the demo, a single UI loop owns the `Terminal`; nothing else writes to stdout
 | `apps/tilefab-demo/src/logging.rs` | tracing `MakeWriter` that splits output into lines and sends them into the channel |
 | `apps/tilefab-demo/src/tasks.rs` | simulated tasks (`tokio::spawn` + `interval`) |
 | `apps/tilefab-demo/src/headless.rs` | degraded mode without a TTY |
-| `apps/quickstart/src/main.rs` | the program of `crates/tilefab/QUICKSTART.md`; its test checks that the quickstart and both READMEs show it verbatim |
+| `apps/tilefab-quickstart/src/main.rs` | the program of `crates/tilefab/QUICKSTART.md`; its test checks that the quickstart and both READMEs show it verbatim |
 | `crates/tilefab-*`, `crates/tilefab` | the library: see below |
 | `crates/tilefab/examples/` | `fullscreen.rs` (full screen), `inline.rs` (variable-height viewport), `panic_report.rs` (a panic in the render function after a resize, for `check_default_terminal.py`), `session.rs` (the prompt session, for `check_session.py`) and `cell_alloc.rs` (allocations and time per frame: `cargo run --release --example cell_alloc`) |
 | `tools/` | pty harness (`pty_harness.py`), checks (`check_app.py`, `check_inline.py`, `check_default_terminal.py`, `check_session.py`), video recording and analysis (`record_check.sh`, `frames_check.py`), versions (`auto_version.py` and its tests `test_auto_version.py`, `bump_version.sh`) |
@@ -50,7 +50,7 @@ In the demo, a single UI loop owns the `Terminal`; nothing else writes to stdout
 | `crates/tilefab-input` | `LineEditor`: prompt line editor (keymap, kill ring, undo, horizontal scrolling), without terminal I/O | crossterm (events), `tilefab-core` |
 | `crates/tilefab-session` | `Session`: the prompt session (an owner thread for the terminal and the editor, a keyboard thread, cloneable `SessionWriter`s with backpressure, awaitable `SessionEvent`s, status rows, termination signals with the `signals` feature); `testing`: a simulated session | `tilefab-term`, `tilefab-input`, `tilefab-core`, `tilefab-widget` (optional), crossterm, `tokio::sync` |
 | `crates/tilefab` | façade: re-exports all of the above under `tilefab::…`; features `widget` and `input` (on by default), `tokio` and `signals` (the session) | the crates above |
-| `apps/quickstart` | the program of the quickstart | `tilefab` |
+| `apps/tilefab-quickstart` | the program of the quickstart | `tilefab` |
 | `apps/tilefab-demo` | the demo application (binary `tilefab-demo`) | `tilefab` |
 
 `tilefab-widget` and `tilefab-input` do no input/output, so they are tested without a terminal, and neither depends on `tilefab-term`. `cargo test`, `cargo clippy`… at the root apply to the whole workspace.
@@ -86,7 +86,7 @@ cargo test --profile ci       # release build with overflow checks: the debug-on
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 cargo deny check                # advisories, bans, licenses (see deny.toml), sources
 cargo deny --manifest-path fuzz/Cargo.toml check   # the same for the fuzz crate (own Cargo.lock)
-cargo package -p tilefab-core … -p tilefab -p tilefab-demo   # each published crate built from its archive, as `cargo publish` will
+cargo package -p tilefab-core … -p tilefab -p tilefab-demo -p tilefab-quickstart   # each published crate built from its archive, as `cargo publish` will
 cargo semver-checks -p tilefab-core … --baseline-rev <last v* tag>   # no breaking change without a new version
 ```
 
@@ -156,7 +156,7 @@ The frame commit tests (`crates/tilefab-term/src/inline_tests.rs`) replay the em
 ## Versions and releases
 
 Each crate has its own version (`version` in its `Cargo.toml`): a crate gets a new version only
-when it changes. `quickstart` is never published, but versioned the same way.
+when it changes. Every crate of the workspace is published, the two applications included.
 
 **Patch numbers: automatic, at each commit.** The pre-commit hook `.githooks/pre-commit` runs
 `tools/auto_version.py`: for each workspace member (the explicit `members` list of the root

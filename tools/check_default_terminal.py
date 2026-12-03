@@ -4,9 +4,9 @@
 
 Scenarios:
 
-  * `quickstart` (apps/quickstart) quit early with `q`: its log lines stay above, the
+  * `tilefab-quickstart` (apps/tilefab-quickstart) quit early with `q`: its log lines stay above, the
     viewport is cleared on exit, the terminal is back in line mode with a visible cursor;
-  * `quickstart` run to the end: every log line (0 % to 100 %) appears once, in order;
+  * `tilefab-quickstart` run to the end: every log line (0 % to 100 %) appears once, in order;
   * the `panic_report` example, inline then fullscreen: a panic in the render function of the
     frame after a resize ends the program with code 101, and the panic report stays on screen
     (the frame must not write anything before `render`: a clearing written after the report
@@ -14,7 +14,7 @@ Scenarios:
 
 Usage:
 
-    cargo build -p quickstart && cargo build -p tilefab --example panic_report
+    cargo build -p tilefab-quickstart && cargo build -p tilefab --example panic_report
     tools/.venv/bin/python tools/check_default_terminal.py [--rows 24] [--prefill 40]
 
 `--prefill N` writes N lines before launching each program (large N = screen bottom).
@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from pty_harness import Term  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-QUICKSTART = ROOT / "target" / "debug" / "quickstart"
+QUICKSTART = ROOT / "target" / "debug" / "tilefab-quickstart"
 PANIC_REPORT = ROOT / "target" / "debug" / "examples" / "panic_report"
 REPORT = "deliberate panic in the render function"
 
@@ -121,7 +121,7 @@ def main() -> int:
     parser.add_argument("--cols", type=int, default=100)
     parser.add_argument("--prefill", type=int, default=40, help="lines written before (0 = top of screen)")
     args = parser.parse_args()
-    for program, build in [(QUICKSTART, "cargo build -p quickstart"),
+    for program, build in [(QUICKSTART, "cargo build -p tilefab-quickstart"),
                            (PANIC_REPORT, "cargo build -p tilefab --example panic_report")]:
         if not program.exists():
             print(f"{program} not found: run `{build}`", file=sys.stderr)

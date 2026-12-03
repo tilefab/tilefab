@@ -407,13 +407,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "quickstart"
-version = "0.1.0"
-dependencies = [
- "tilefab",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -587,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossterm",
  "stats_alloc",
@@ -633,6 +626,13 @@ dependencies = [
  "proptest",
  "tilefab-core",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "tilefab-quickstart"
+version = "0.1.0"
+dependencies = [
+ "tilefab",
 ]
 
 [[package]]
