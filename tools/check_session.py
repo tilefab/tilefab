@@ -98,13 +98,29 @@ def scenario_session(rows: int, cols: int, prefill: int) -> list:
     term.wait_idle(0.3)
     check.ok(prompt_row(term) == ">", "the line was not cleared by Ctrl+C: %r" % prompt_row(term))
     term.send("quit\r")
+    start = time.monotonic()
     code = term.wait_exit(5.0)
+    exit_time = time.monotonic() - start
     check.ok(code == 0, "exit code %r after quit" % code)
     check.ok("bye" in term.all_text(), "the finish message is missing")
     check.ok("finished" in term.all_text(), "no output after the session")
     check.ok(cooked(term), "terminal left in raw mode")
+    if check.failures:
+        print("    exited %.2f s after quit; bytes read after the exit: %r" % (exit_time, term.pump(0.5)))
+        dump(term)
     term.close()
     return check.failures
+
+
+def dump(term: Term) -> None:
+    """Print what the emulator shows, to diagnose a failure on a machine out of reach (CI)."""
+    print("    scrollback (last 10 lines):")
+    for line in term.scrollback[-10:]:
+        print("      | %s" % line)
+    print("    screen (%dx%d, cursor %r):" % (term.cols, term.rows, term.cursor()))
+    for i, line in enumerate(term.screen_lines()):
+        print("      %2d| %s" % (i, line))
+    print("    last bytes: %r" % bytes(term.raw[-600:]))
 
 
 def scenario_status(rows: int, cols: int, prefill: int) -> list:

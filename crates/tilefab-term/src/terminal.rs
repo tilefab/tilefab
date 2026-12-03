@@ -29,13 +29,23 @@
 //! - Fullscreen: resize the buffers, clear the screen, and redraw everything.
 //! - Inline: query the cursor position (`ESC[6n`), reposition the viewport while preserving
 //!   the cursor offset within it, then clear from the viewport top to the screen bottom
-//!   (`ESC[J`) and redraw everything. **Known limitation**: Terminal.app and iTerm2 reflow
-//!   existing lines when the window shrinks, which may leave copies of the old
-//!   viewport above it.
+//!   (`ESC[J`) and redraw everything. A `debug` event records each repositioning (sizes,
+//!   cursor and whether it was queried or estimated, old and new area).
+//!   When the screen grows, many terminals (xterm.js, Terminal.app, iTerm2) pull lines back
+//!   from the scrollback, moving the content down, and the cursor reply may not include that
+//!   move yet. Placing the viewport too high would erase lines printed just above it, so a
+//!   viewport that was at the bottom of the screen goes to the new bottom, and one with
+//!   blank rows below it never moves up. A reply below the reported screen means the
+//!   emulator has a size the pty does not report yet: the redraw is put off to the next
+//!   `draw` (once per size).
+//!   **Known limitations**: Terminal.app and iTerm2 reflow existing lines when the window
+//!   shrinks, which may leave copies of the old viewport above it; on a terminal that adds
+//!   blank rows at the bottom when it grows, a copy of the old viewport stays above the new
+//!   one.
 //!   If the terminal does not answer the cursor query (slow SSH link, multiplexer), the
-//!   position is estimated instead of failing: the viewport keeps its row, moved up just
-//!   enough to stay on screen (anchored at the bottom) when the screen shrinks. A warning is
-//!   logged.
+//!   position is estimated instead of failing: the viewport keeps its row (or goes to the
+//!   new bottom, as above), moved up just enough to stay on screen (anchored at the bottom)
+//!   when the screen shrinks. A warning is logged.
 //!
 //! # Lines that cannot be shown yet
 //!
@@ -207,6 +217,10 @@ pub struct Terminal<W: Write> {
     /// no longer matches `previous`, so the next `draw` starts over as after a resize (clear,
     /// then redraw everything).
     damaged: bool,
+    /// A size whose cursor reply fell beyond the screen (the emulator already has another
+    /// size, not yet reported to the pty): the resize was put off once for this size (see
+    /// `cursor_after_resize`).
+    stale_size: Option<Size>,
     /// Buffers kept from one frame to the next, so that a frame allocates nothing once they
     /// have the right size (see `Buffer::reset_to`): `next` is the one the frame renders
     /// into (in fullscreen mode, swapped with `previous` afterwards); `model` and `target`
@@ -260,6 +274,7 @@ impl<W: Write> Terminal<W> {
                     dropped_rows: 0,
                     clear_requested: None,
                     damaged: false,
+                    stale_size: None,
                     next: Buffer::empty(Rect::default()),
                     model: Buffer::empty(Rect::default()),
                     target: Buffer::empty(Rect::default()),
@@ -306,6 +321,7 @@ impl<W: Write> Terminal<W> {
                     dropped_rows: 0,
                     clear_requested: None,
                     damaged: false,
+                    stale_size: None,
                     next: Buffer::empty(Rect::default()),
                     model: Buffer::empty(Rect::default()),
                     target: Buffer::empty(Rect::default()),
@@ -710,8 +726,11 @@ impl<W: Write> Terminal<W> {
         let resized = if size == self.screen && !self.damaged {
             None
         } else {
-            let cursor = self.cursor_after_resize(size);
-            Some((size, self.resized_area(size, cursor)))
+            // `None`: the size is out of date, write nothing until the next `draw`.
+            let Some(area) = self.area_after_resize(size) else {
+                return Ok(false);
+            };
+            Some((size, area))
         };
         let (screen, area) = resized.unwrap_or((self.screen, self.area));
 
@@ -891,27 +910,79 @@ impl<W: Write> Terminal<W> {
         )
     }
 
+    /// Where the viewport goes after the screen changed to `size`, from the cursor position
+    /// (see [`Terminal::cursor_after_resize`], whose `None` this returns), with a `debug`
+    /// event recording the decision. Writes nothing.
+    fn area_after_resize(&mut self, size: Size) -> Option<Rect> {
+        let cursor = self.cursor_after_resize(size)?;
+        let area = self.resized_area(size, cursor.position);
+        tracing::debug!(
+            old_size = ?self.screen,
+            new_size = ?size,
+            cursor = ?cursor.position,
+            queried = cursor.queried,
+            old_area = ?self.area,
+            new_area = ?area,
+            "inline viewport repositioned after a resize"
+        );
+        Some(area)
+    }
+
     /// Cursor position after a resize: queried from the terminal, or estimated if the query
     /// fails, so that a terminal that does not reply in time does not stop the application.
-    fn cursor_after_resize(&mut self, size: Size) -> Position {
+    ///
+    /// `None` when the reply falls below the screen of `size`: the emulator has already
+    /// resized to a size the pty does not report yet (another resize event is on its way),
+    /// and placing the viewport on the reported screen could erase lines. The resize is put
+    /// off to the next `draw`, once for a given size: if the same size comes back with a reply
+    /// still below it, the reply is used anyway (limited to the screen), so that a terminal
+    /// with a lasting mismatch is still drawn.
+    fn cursor_after_resize(&mut self, size: Size) -> Option<ResizeCursor> {
         match self.backend.cursor_position() {
-            Ok(cursor) => cursor,
+            Ok(position) if position.y >= size.height => {
+                if self.stale_size == Some(size) {
+                    self.stale_size = None;
+                    Some(ResizeCursor {
+                        position: Position::new(position.x, size.height.saturating_sub(1)),
+                        queried: true,
+                    })
+                } else {
+                    tracing::debug!(
+                        size = ?size,
+                        cursor = ?position,
+                        "cursor beyond the screen after a resize; redraw put off"
+                    );
+                    self.stale_size = Some(size);
+                    None
+                }
+            }
+            Ok(position) => {
+                self.stale_size = None;
+                Some(ResizeCursor {
+                    position,
+                    queried: true,
+                })
+            }
             Err(error) => {
+                self.stale_size = None;
                 let estimate = self.estimated_cursor(size);
                 tracing::warn!(
                     "cursor position query failed after resize ({error}); \
                      estimating row {}",
                     estimate.y
                 );
-                estimate
+                Some(ResizeCursor {
+                    position: estimate,
+                    queried: false,
+                })
             }
         }
     }
 
     /// Best guess of the cursor position on the resized screen, without querying the terminal:
-    /// the last known cursor row, limited to the new screen. When the screen grows, most
-    /// terminals add rows at the bottom, so the viewport has not moved; when it shrinks,
-    /// `resize_inline` keeps the viewport on screen, anchored at the bottom.
+    /// the last known cursor row, limited to the new screen. When the screen grows,
+    /// `resized_area` moves a viewport that was at the bottom down to the new bottom; when it
+    /// shrinks, the viewport stays on screen, anchored at the bottom.
     fn estimated_cursor(&self, size: Size) -> Position {
         Position::new(0, self.cursor_row.min(size.height.saturating_sub(1)))
     }
@@ -927,11 +998,32 @@ impl<W: Write> Terminal<W> {
             .min(self.area.height.saturating_sub(1));
         // Never a screen with no rows here (see `draw_inline`).
         let height = self.wanted_height.clamp(1, max_viewport_height(size));
-        let top = cursor
-            .y
-            .saturating_sub(offset)
-            .min(size.height.saturating_sub(height));
-        Rect::new(0, top, size.width, height)
+        let bottom_top = size.height.saturating_sub(height);
+        let top = cursor.y.saturating_sub(offset).max(self.lowest_top(size));
+        Rect::new(0, top.min(bottom_top), size.width, height)
+    }
+
+    /// The lowest row where the viewport top may be after the screen grew to `size`, whatever
+    /// the cursor reply says: placing the viewport too low only leaves blank rows or a copy
+    /// of the old viewport above it, while placing it too high erases lines printed above it.
+    ///
+    /// When the screen grows, many terminals (xterm.js, Terminal.app, iTerm2) pull lines
+    /// back from the scrollback into the top rows: the content, the viewport included, moves
+    /// down. A viewport that was at the bottom of the screen may therefore be at the new
+    /// bottom, and a cursor reply that does not include that move yet (the reply and the
+    /// reflow race), like the estimate, would put it too high. A viewport with blank rows
+    /// below it did not move up. On a screen that did not grow, `0`: no constraint.
+    fn lowest_top(&self, size: Size) -> u16 {
+        let old = self.screen;
+        // After a screen with no rows (see `draw_inline`), the old area says nothing.
+        if size.height <= old.height || old.height == 0 {
+            return 0;
+        }
+        if self.area.bottom() == old.height {
+            self.area.y + (size.height - old.height)
+        } else {
+            self.area.y
+        }
     }
 
     /// Move the viewport to `area` (from [`Terminal::resized_area`]) on a screen of `size`.
@@ -1236,6 +1328,15 @@ fn initial_placement(screen: Size, cursor: Position, height: u16) -> (u16, u16) 
         u16::try_from(append).unwrap_or(u16::MAX),
         u16::try_from(top).unwrap_or(0),
     )
+}
+
+/// The cursor position used to place the viewport after a resize (see
+/// [`Terminal::cursor_after_resize`]).
+#[derive(Debug, Clone, Copy)]
+struct ResizeCursor {
+    position: Position,
+    /// `true` when the terminal replied to the query, `false` for an estimate.
+    queried: bool,
 }
 
 /// A frame rendered in `Terminal::next` before the commit that draws it.

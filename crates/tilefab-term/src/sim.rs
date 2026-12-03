@@ -14,6 +14,10 @@
 //!   This is what many terminals do (xterm.js in VS Code, iTerm2 by default…);
 //! - **xterm** ([`Sim::xterm`]): any scroll of a region whose top is row 0 saves its lines,
 //!   `CSI n S` included.
+//!
+//! Two behaviors when the screen grows ([`Growth`]): new blank rows at the bottom
+//! ([`Sim::resize`]), or lines pulled back from the scrollback into the top rows, the
+//! content moving down, as xterm.js does ([`Sim::resize_with`]).
 
 use std::collections::BTreeSet;
 
@@ -33,6 +37,18 @@ pub struct BlockStats {
     pub rows_written: BTreeSet<u16>,
     /// Rows cleared by `ESC[2K`.
     pub rows_erased: BTreeSet<u16>,
+}
+
+/// How the screen gains rows when the terminal grows (see [`Sim::resize_with`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Growth {
+    /// New blank rows at the bottom: the content stays where it was.
+    BlankRows,
+    /// xterm.js (VS Code): while the cursor is on the last row, each new row pulls the
+    /// newest scrollback line back into the top row, moving the content and the cursor
+    /// down; once the scrollback is empty, or if the cursor is higher, new rows are blank
+    /// rows at the bottom.
+    PullScrollback,
 }
 
 #[derive(Debug)]
@@ -68,6 +84,19 @@ pub struct Sim {
 
 fn blank_row(width: u16) -> Vec<String> {
     vec![" ".to_string(); width as usize]
+}
+
+/// A screen row showing `text` (a scrollback line pulled back), padded with blanks.
+fn text_row(text: &str, width: u16) -> Vec<String> {
+    let mut row = Vec::with_capacity(width as usize);
+    for g in text.graphemes(true) {
+        row.push(g.to_string());
+        if grapheme_width(g) == 2 {
+            row.push(String::new());
+        }
+    }
+    row.resize(width as usize, " ".to_string());
+    row
 }
 
 impl Sim {
@@ -129,7 +158,24 @@ impl Sim {
     /// A pty can report 0 rows or 0 columns, but a terminal emulator still has at least
     /// one cell: a zero size is kept at 1, so the simulator never has an empty screen.
     pub fn resize(&mut self, width: u16, height: u16) {
+        self.resize_with(width, height, Growth::BlankRows);
+    }
+
+    /// Resize the screen, gaining rows as `growth` says when it grows (see [`Growth`]);
+    /// otherwise as [`Sim::resize`]. Lines are never rewrapped to the new width.
+    pub fn resize_with(&mut self, width: u16, height: u16, growth: Growth) {
         let (width, height) = (width.max(1), height.max(1));
+        if growth == Growth::PullScrollback {
+            while self.screen.len() < height as usize
+                && self.cursor.1 as usize + 1 == self.screen.len()
+            {
+                let Some(line) = self.scrollback.pop() else {
+                    break;
+                };
+                self.screen.insert(0, text_row(&line, self.width));
+                self.cursor.1 += 1;
+            }
+        }
         for row in &mut self.screen {
             row.resize(width as usize, " ".to_string());
         }
