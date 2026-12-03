@@ -1,7 +1,7 @@
 //! Small terminal emulator for tests (compiled only with `cargo test` or the `testing`
 //! feature).
 //!
-//! It interprets only sequences emitted by our backend: cursor movement (`H`),
+//! It interprets only sequences emitted by our backend: cursor movement (`H`, `A`, `B`, `G`),
 //! clearing (`J`, `K`), scroll region (`r`), scrolling (`S`, `T`), line feeds,
 //! cursor visibility (`?25`), synchronized updates (`?2026`), and styles (`m`, ignored).
 //! It keeps scrollback and statistics for each synchronized block, checked
@@ -47,7 +47,8 @@ pub enum Growth {
     /// xterm.js (VS Code): while the cursor is on the last row, each new row pulls the
     /// newest scrollback line back into the top row, moving the content and the cursor
     /// down; once the scrollback is empty, or if the cursor is higher, new rows are blank
-    /// rows at the bottom.
+    /// rows at the bottom. When it shrinks, the blank rows below the cursor go first, then
+    /// the top rows enter the scrollback.
     PullScrollback,
 }
 
@@ -161,8 +162,8 @@ impl Sim {
         self.resize_with(width, height, Growth::BlankRows);
     }
 
-    /// Resize the screen, gaining rows as `growth` says when it grows (see [`Growth`]);
-    /// otherwise as [`Sim::resize`]. Lines are never rewrapped to the new width.
+    /// Resize the screen, gaining or losing rows as `growth` says (see [`Growth`]); otherwise
+    /// as [`Sim::resize`]. Lines are never rewrapped to the new width.
     pub fn resize_with(&mut self, width: u16, height: u16, growth: Growth) {
         let (width, height) = (width.max(1), height.max(1));
         if growth == Growth::PullScrollback {
@@ -174,6 +175,17 @@ impl Sim {
                 };
                 self.screen.insert(0, text_row(&line, self.width));
                 self.cursor.1 += 1;
+            }
+        }
+        if growth == Growth::PullScrollback {
+            while self.screen.len() > height as usize
+                && self.cursor.1 as usize + 1 < self.screen.len()
+                && self
+                    .screen
+                    .last()
+                    .is_some_and(|row| row.iter().all(|cell| cell.trim().is_empty()))
+            {
+                self.screen.pop();
             }
         }
         for row in &mut self.screen {
@@ -321,6 +333,46 @@ impl Sim {
         self.current.scrolled += u32::from(n);
     }
 
+    /// Cursor moves: `H` (absolute), `A` and `B` (up and down, stopped at the top and bottom
+    /// rows like a terminal, without scrolling), `G` (absolute column of the same row).
+    fn move_cursor(&mut self, seq: &Csi) {
+        let p = |i: usize| -> u16 {
+            seq.params
+                .get(i)
+                .copied()
+                .flatten()
+                .filter(|&v| v != 0)
+                .unwrap_or(1)
+        };
+        self.note_outside(&seq.raw);
+        let out_of_range = match seq.final_byte {
+            b'H' => {
+                let (row, col) = (p(0), p(1));
+                self.cursor = (col.min(self.width) - 1, row.min(self.height) - 1);
+                row > self.height || col > self.width
+            }
+            b'A' => {
+                let n = p(0);
+                let beyond = n > self.cursor.1;
+                self.cursor.1 = self.cursor.1.saturating_sub(n);
+                beyond
+            }
+            b'B' => {
+                let row = self.cursor.1.saturating_add(p(0));
+                self.cursor.1 = row.min(self.height - 1);
+                row >= self.height
+            }
+            _ => {
+                let col = p(0);
+                self.cursor.0 = col.min(self.width) - 1;
+                col > self.width
+            }
+        };
+        if out_of_range {
+            self.note_out_of_range(seq);
+        }
+    }
+
     fn csi(&mut self, seq: &Csi) {
         let p = |i: usize, default: u16| -> u16 {
             seq.params
@@ -349,15 +401,7 @@ impl Sim {
                     _ => {}
                 }
             }
-            (false, b'H') => {
-                self.note_outside(&seq.raw);
-                if p(0, 1) > self.height || p(1, 1) > self.width {
-                    self.note_out_of_range(seq);
-                }
-                let row = p(0, 1).min(self.height) - 1;
-                let col = p(1, 1).min(self.width) - 1;
-                self.cursor = (col, row);
-            }
+            (false, b'H' | b'A' | b'B' | b'G') => self.move_cursor(seq),
             (false, b'J') => {
                 self.note_outside(&seq.raw);
                 self.current.erased_screen = true;

@@ -9,6 +9,15 @@ break the API).
 
 ## [Unreleased]
 
+### Fixed
+
+- `tilefab-term`: an inline viewport no longer overwrites log lines while the terminal is being
+  resized. xterm.js (VS Code) resizes its screen, moving the content, before the program learns
+  the new size; frames drawn meanwhile with absolute rows landed on the lines above the
+  viewport. The inline viewport now moves the cursor vertically relative to its real row
+  (`ESC[nA`, `ESC[nB`), so the writes follow the content. `ScrollMode::Region`, which relies on
+  a scroll region set in absolute rows, keeps this limitation.
+
 ## [0.1.1] - 2026-12-03
 
 Every crate at 0.1.1: `tilefab-core`, `tilefab-term`, `tilefab-widget`, `tilefab-input`,

@@ -17,6 +17,18 @@
 //! - **Reset style at the end of `draw`**: outside `draw`, the terminal always uses the
 //!   default style. Other writes (line feeds, clearing) therefore behave predictably.
 //!
+//! # Relative cursor moves (inline viewport)
+//!
+//! A terminal can move its content and its cursor together without the application knowing
+//! yet: when a window grows, xterm.js (VS Code), Terminal.app and iTerm2 pull lines back from
+//! the scrollback into the top rows, and when it shrinks they scroll the content up; the
+//! program learns the new size later (`SIGWINCH`). A frame drawn meanwhile with absolute
+//! rows (`ESC[row;colH`) lands on the wrong rows, over the lines printed above an inline
+//! viewport. In relative mode (set by `Terminal` for an inline viewport), the backend keeps track of the row of the real cursor and moves vertically
+//! from it (`ESC[nA`, `ESC[nB`), then to an absolute column (`ESC[nG`): the writes follow
+//! the content wherever the terminal moved it. Until a row is known (start, after a scroll
+//! region, after a resize without a cursor reply), a move is absolute.
+//!
 //! # Synchronized updates
 //!
 //! [`Backend::begin_sync`] and [`Backend::end_sync`] surround a group of writes that the
@@ -33,7 +45,9 @@
 use std::fmt;
 use std::io::{self, Write};
 
-use crossterm::cursor::{Hide, MoveTo, RestorePosition, SavePosition, Show};
+use crossterm::cursor::{
+    Hide, MoveDown, MoveTo, MoveToColumn, MoveUp, RestorePosition, SavePosition, Show,
+};
 use crossterm::queue;
 use crossterm::style::{Color as CtColor, Print, SetBackgroundColor, SetForegroundColor};
 use crossterm::terminal::{
@@ -219,6 +233,10 @@ pub struct Backend<W: Write> {
     source: Source,
     /// Where the synchronized update stands (see [`Backend::begin_sync`]).
     sync: SyncState,
+    /// Relative cursor moves (see the module header).
+    relative: bool,
+    /// Row of the real cursor, in the caller's coordinates; `None` while unknown.
+    row: Option<u16>,
 }
 
 /// The state of the synchronized update of a [`Backend`].
@@ -240,6 +258,8 @@ impl<W: Write> Backend<W> {
             writer,
             source: Source::Terminal,
             sync: SyncState::Off,
+            relative: false,
+            row: None,
         }
     }
 
@@ -256,6 +276,8 @@ impl<W: Write> Backend<W> {
                 cursor: Some(cursor),
             },
             sync: SyncState::Off,
+            relative: false,
+            row: None,
         }
     }
 
@@ -365,7 +387,7 @@ impl<W: Write> Backend<W> {
             }
             // Move only if the cell is not immediately after the previous one.
             if next != Some((x, y)) {
-                queue!(self.out()?, MoveTo(x, y))?;
+                self.move_to(x, y)?;
             }
             self.apply_style(&mut pen, cell)?;
             // Never a raw control character: it could be an escape sequence.
@@ -452,6 +474,8 @@ impl<W: Write> Backend<W> {
     /// frozen. `ESC[r` moves the cursor to the top-left corner: it is saved before (`ESC 7`)
     /// and restored after (`ESC 8`). Nothing is written when no update is open.
     pub fn abort_sync(&mut self) {
+        // Part of the frame may be missing: where the cursor stands is no longer known.
+        self.row = None;
         if std::mem::replace(&mut self.sync, SyncState::Off) == SyncState::Open {
             let _ = queue!(
                 self.writer,
@@ -488,7 +512,50 @@ impl<W: Write> Backend<W> {
     ///
     /// Returns an error if writing to the underlying stream fails.
     pub fn set_cursor_position(&mut self, x: u16, y: u16) -> io::Result<()> {
-        queue!(self.out()?, MoveTo(x, y))
+        self.move_to(x, y)
+    }
+
+    /// Move the cursor to column `x`, row `y`: from the row of the real cursor in relative
+    /// mode, once it is known (see the module header), with an absolute move otherwise.
+    fn move_to(&mut self, x: u16, y: u16) -> io::Result<()> {
+        match self.row {
+            Some(row) if self.relative => {
+                if y < row {
+                    queue!(self.out()?, MoveUp(row - y))?;
+                } else if y > row {
+                    queue!(self.out()?, MoveDown(y - row))?;
+                }
+                queue!(self.out()?, MoveToColumn(x))?;
+            }
+            _ => queue!(self.out()?, MoveTo(x, y))?,
+        }
+        self.row = Some(y);
+        Ok(())
+    }
+
+    /// Position the cursor with an absolute move, even in relative mode: for a row known on
+    /// the real screen (the top row before clearing the whole screen).
+    pub(crate) fn set_cursor_position_absolute(&mut self, x: u16, y: u16) -> io::Result<()> {
+        queue!(self.out()?, MoveTo(x, y))?;
+        self.row = Some(y);
+        Ok(())
+    }
+
+    /// Turn relative cursor moves on or off (see the module header).
+    pub(crate) fn set_relative(&mut self, on: bool) {
+        self.relative = on;
+    }
+
+    /// Record the row of the real cursor after a write the backend cannot follow (line feeds
+    /// on the last row, a repositioning after a resize); `None`: unknown, the next move is
+    /// absolute.
+    pub(crate) fn set_row(&mut self, row: Option<u16>) {
+        self.row = row;
+    }
+
+    /// The row of the real cursor, if known (see the module header).
+    pub(crate) fn row(&self) -> Option<u16> {
+        self.row
     }
 
     /// Clear part of the screen. Does not move the cursor.
@@ -514,6 +581,11 @@ impl<W: Write> Backend<W> {
     ///
     /// Returns an error if writing to the underlying stream fails.
     pub fn append_lines(&mut self, n: u16) -> io::Result<()> {
+        if n > 0 {
+            // Down `n` rows or fewer, depending on the screen bottom, which the backend does
+            // not know: the caller records the row (`set_row`).
+            self.row = None;
+        }
         for _ in 0..n {
             self.out()?.write_all(b"\n")?;
         }
@@ -536,6 +608,8 @@ impl<W: Write> Backend<W> {
         if n == 0 {
             return Ok(());
         }
+        // `ESC[r` moves the cursor to the top-left corner of the real screen.
+        self.row = None;
         queue!(
             self.out()?,
             SetScrollRegion { top, bottom },
@@ -554,6 +628,7 @@ impl<W: Write> Backend<W> {
         if n == 0 {
             return Ok(());
         }
+        self.row = None;
         queue!(
             self.out()?,
             SetScrollRegion { top, bottom },
