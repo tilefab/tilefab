@@ -5,7 +5,7 @@
 //! A counting global allocator (`stats_alloc`) wraps the system one. The scenarios render real
 //! widgets into an in-memory backend (no terminal needed):
 //!
-//! - **inline**: like `widget-demo`, a 6-row viewport on a 100-column screen (5 task lines drawn
+//! - **inline**: like `tilefab-demo`, a 6-row viewport on a 100-column screen (5 task lines drawn
 //!   by `LineWidget`s and a prompt), one log line inserted above it per frame;
 //! - **idle**: the same viewport redrawn without log lines, as the demo's ticker does most of
 //!   the time;

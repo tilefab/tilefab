@@ -43,7 +43,7 @@ const KEYBOARD_POLL: Duration = Duration::from_millis(50);
 
 /// The version shown by `--version`: the package version and, in a git checkout, the commit
 /// it was built from (`0.2.0+12.g8d0ce0c`; see build.rs).
-const VERSION: &str = env!("WIDGET_DEMO_VERSION");
+const VERSION: &str = env!("TILEFAB_DEMO_VERSION");
 
 /// The application terminal: buffered output sends each frame in a single `write`.
 type AppTerminal = Terminal<BufWriter<Stdout>>;
@@ -54,7 +54,7 @@ fn main() -> Result<()> {
         .skip(1)
         .any(|arg| arg == "--version" || arg == "-V")
     {
-        println!("widget-demo {VERSION}");
+        println!("tilefab-demo {VERSION}");
         return Ok(());
     }
 

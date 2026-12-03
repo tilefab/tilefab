@@ -2,7 +2,7 @@
 
 This guide covers everything an application needs from tilefab, one topic per section. Each
 example compiles on its own (they are checked by `cargo test`). New to tilefab? Start with the
-[quickstart](QUICKSTART.md): a complete program in thirty lines.
+[quickstart](https://github.com/tilefab/tilefab/blob/main/crates/tilefab/QUICKSTART.md): a complete program in thirty lines.
 
 - [How tilefab draws](#how-tilefab-draws)
 - [Setting the terminal up](#setting-the-terminal-up)
@@ -785,7 +785,7 @@ fn bind_ctrl_l(editor: &mut LineEditor) {
 }
 ```
 
-The default keys are those of readline: the `widget-demo` README lists them.
+The default keys are those of readline: the `tilefab-demo` README lists them.
 
 ## A prompt session with tokio
 

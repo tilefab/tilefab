@@ -61,7 +61,7 @@ LIBRARIES=(-p tilefab-core -p tilefab-term -p tilefab-widget -p tilefab-input -p
 # dependencies are not on crates.io yet is checked too. `--allow-dirty`: the check also runs
 # on a work in progress; `cargo publish` itself still refuses uncommitted changes.
 # It needs the network (the crates.io index).
-step cargo package --locked --allow-dirty "${LIBRARIES[@]}" -p widget-demo
+step cargo package --locked --allow-dirty "${LIBRARIES[@]}" -p tilefab-demo
 
 # API compatibility of each library crate with its last version published on crates.io (the
 # default baseline of cargo-semver-checks): its version must have gone up enough, in 0.x a new

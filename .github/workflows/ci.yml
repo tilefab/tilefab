@@ -41,8 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The whole history and the tags: the version of widget-demo counts the commits since
-          # its last tag (apps/widget-demo/build.rs).
+          # The whole history and the tags: the version of tilefab-demo counts the commits since
+          # its last tag (apps/tilefab-demo/build.rs).
           fetch-depth: 0
 
       # Installs the toolchain and components named in rust-toolchain.toml.
@@ -129,7 +129,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      # The examples (`inline`, `panic_report`) and the binaries (`widget-demo`, `quickstart`).
+      # The examples (`inline`, `panic_report`) and the binaries (`tilefab-demo`, `quickstart`).
       - name: Build the programs the scripts launch
         run: cargo build --locked --examples && cargo build --locked && cargo build --locked -p tilefab --example session --features signals
 

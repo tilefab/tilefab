@@ -1,6 +1,6 @@
 # Cargo workspace: the library crates in `crates/` (`tilefab-core`, `tilefab-term`,
 # `tilefab-widget`, `tilefab-input`, `tilefab-session`, and the `tilefab` façade that gathers
-# them), and the applications in `apps/` (`quickstart`, `widget-demo`). Dependencies only
+# them), and the applications in `apps/` (`quickstart`, `tilefab-demo`). Dependencies only
 # go downward: core ← term, widget, input ← session (on term and input) ← tilefab ← apps.
 #
 # Each crate has its own version, in its own Cargo.toml. tools/auto_version.py (a pre-commit
@@ -17,7 +17,7 @@ members = [
     "crates/tilefab-session",
     "crates/tilefab",
     "apps/quickstart",
-    "apps/widget-demo",
+    "apps/tilefab-demo",
 ]
 
 [workspace.package]

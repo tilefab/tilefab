@@ -84,7 +84,7 @@ From a clone of this repository, it runs with `cargo run -p quickstart`.
 | `crates/tilefab-core`, `-term`, `-widget`, `-input` | its internal layers, re-exported by `tilefab` |
 | `crates/tilefab/examples` | `inline` (a viewport that grows and shrinks) and `fullscreen`: `cargo run --example inline` |
 | `apps/quickstart` | the program above |
-| `apps/widget-demo` | a complete demo: tasks drawn with line widgets above a prompt, see its [README](apps/widget-demo/README.md) |
+| `apps/tilefab-demo` | a complete demo: tasks drawn with line widgets above a prompt, see its [README](apps/tilefab-demo/README.md) |
 | `tools`, `fuzz` | end-to-end checks in a pseudo-terminal, video analysis, fuzzing: see [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## The demo
@@ -93,9 +93,13 @@ From a clone of this repository, it runs with `cargo run -p quickstart`.
 cargo run
 ```
 
-`cargo run` starts `widget-demo`. Type `start build` to run a simulated task, `help` for the
-other commands, `quit` or Ctrl+C to leave. Its [README](apps/widget-demo/README.md) describes
+`cargo run` starts `tilefab-demo`. Type `start build` to run a simulated task, `help` for the
+other commands, `quit` or Ctrl+C to leave. Its [README](apps/tilefab-demo/README.md) describes
 the commands, the line compositions and the editing keys.
+
+## Security
+
+To report a vulnerability privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 

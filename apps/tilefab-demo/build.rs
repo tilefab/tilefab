@@ -1,7 +1,7 @@
-//! Sets `WIDGET_DEMO_VERSION`, the version shown by `widget-demo --version`: the package
+//! Sets `TILEFAB_DEMO_VERSION`, the version shown by `tilefab-demo --version`: the package
 //! version, followed in a git checkout of the repository by the commit it was built from.
 //!
-//! - `0.2.0`: built from the `widget-demo-v0.2.0` tag itself (set when it is published);
+//! - `0.2.0`: built from the `tilefab-demo-v0.2.0` tag itself (set when it is published);
 //! - `0.2.0+12.g8d0ce0c`: 12 commits after that tag, at commit `8d0ce0c`;
 //! - `0.2.0+g8d0ce0c`: no tag of this version below this commit (not published, the usual
 //!   case: the version goes up at each commit that changes the demo).
@@ -23,7 +23,7 @@ fn main() {
         Some(suffix) => format!("{version}+{suffix}"),
         None => version,
     };
-    println!("cargo:rustc-env=WIDGET_DEMO_VERSION={full}");
+    println!("cargo:rustc-env=TILEFAB_DEMO_VERSION={full}");
 }
 
 /// The `+…` part of the version, or `None` at the release tag or outside a checkout.
@@ -38,7 +38,7 @@ fn commit_suffix(manifest_dir: &Path, version: &str) -> Option<String> {
     watch_git_state(manifest_dir);
 
     let hash = git(manifest_dir, &["rev-parse", "--short=7", "HEAD"])?;
-    let tag = format!("widget-demo-v{version}");
+    let tag = format!("tilefab-demo-v{version}");
     // Commits since the tag of this version, if it is below HEAD.
     let since_tag = git(
         manifest_dir,

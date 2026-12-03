@@ -7,7 +7,7 @@
 #
 #   tools/dist.sh
 #
-# Output: target/dist/release/widget-demo (a target directory of its own: the flags below
+# Output: target/dist/release/tilefab-demo (a target directory of its own: the flags below
 # differ from the usual build, which would otherwise be built again each time).
 #
 # Cargo's `trim-paths` profile setting would do this from Cargo.toml, but it is not stable
@@ -26,9 +26,9 @@ remap=(
 )
 export RUSTFLAGS="${RUSTFLAGS:-} ${remap[*]}"
 
-cargo build --locked --release -p widget-demo --target-dir target/dist
+cargo build --locked --release -p tilefab-demo --target-dir target/dist
 
-binary=target/dist/release/widget-demo
+binary=target/dist/release/tilefab-demo
 # Read first, then search: a `strings` that fails stops the script (`set -e`) instead of
 # reading as "nothing found".
 text=$(strings "$binary")
