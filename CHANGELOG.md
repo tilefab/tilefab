@@ -9,6 +9,11 @@ break the API).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-03
+
+Every crate at 0.1.1: `tilefab-core`, `tilefab-term`, `tilefab-widget`, `tilefab-input`,
+`tilefab-session`, `tilefab`, `tilefab-demo` and `tilefab-quickstart`.
+
 ### Changed
 
 - Every crate is licensed under either of MIT or Apache-2.0, at the user's option, instead of
@@ -76,5 +81,6 @@ history.
 - `tilefab-quickstart`: the program of the quickstart, `cargo install tilefab-quickstart`: a
   progress bar at the bottom of the terminal, log lines above it.
 
-[Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.0...HEAD
+[Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.1...HEAD
+[0.1.1]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.0...tilefab-v0.1.1
 [0.1.0]: https://github.com/tilefab/tilefab/releases/tag/tilefab-v0.1.0
