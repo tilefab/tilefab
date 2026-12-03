@@ -1,0 +1,22 @@
+[package]
+name = "tilefab-quickstart"
+description = "The smallest tilefab program: a progress bar at the bottom of the terminal, log lines above it"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["tilefab", "tui", "example", "inline", "progress"]
+categories = ["command-line-utilities"]
+# The program of crates/tilefab/QUICKSTART.md, to read and to copy; published, so that
+# `cargo install tilefab-quickstart` runs it without a clone.
+# Its test reads documents outside this directory (crates/tilefab/QUICKSTART.md, the
+# READMEs): a check of the repository, left out of the package, where it could not compile.
+exclude = ["tests/"]
+
+[dependencies]
+# In a project of your own: `tilefab = "0.1"`.
+tilefab.workspace = true
+
+[lints]
+workspace = true

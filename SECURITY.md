@@ -4,7 +4,7 @@
 
 tilefab is in `0.x`. Fixes go into a new version of the latest minor release of each crate
 (`tilefab`, `tilefab-core`, `tilefab-term`, `tilefab-widget`, `tilefab-input`,
-`tilefab-session`, `tilefab-demo`); older minor releases get no backports.
+`tilefab-session`, `tilefab-demo`, `tilefab-quickstart`); older minor releases get no backports.
 
 | Version | Supported |
 | --- | --- |

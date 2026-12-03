@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-From a clone of this repository, it runs with `cargo run -p quickstart`.
+From a clone of this repository, it runs with `cargo run -p tilefab-quickstart`.
 
 ## Documentation
 
@@ -83,7 +83,7 @@ From a clone of this repository, it runs with `cargo run -p quickstart`.
 | `crates/tilefab` | the library: the crate to depend on |
 | `crates/tilefab-core`, `-term`, `-widget`, `-input` | its internal layers, re-exported by `tilefab` |
 | `crates/tilefab/examples` | `inline` (a viewport that grows and shrinks) and `fullscreen`: `cargo run --example inline` |
-| `apps/quickstart` | the program above |
+| `apps/tilefab-quickstart` | the program above |
 | `apps/tilefab-demo` | a complete demo: tasks drawn with line widgets above a prompt, see its [README](apps/tilefab-demo/README.md) |
 | `tools`, `fuzz` | end-to-end checks in a pseudo-terminal, video analysis, fuzzing: see [CONTRIBUTING.md](CONTRIBUTING.md) |
 

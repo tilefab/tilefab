@@ -1,7 +1,7 @@
 # Changelog
 
-All notable changes to the published crates (`tilefab`, its `tilefab-*` layers and
-`tilefab-demo`) are listed here. Each crate has its own version, whose patch number goes up at
+All notable changes to the published crates (`tilefab`, its `tilefab-*` layers, `tilefab-demo`
+and `tilefab-quickstart`) are listed here. Each crate has its own version, whose patch number goes up at
 each commit that changes it: the entries name their crate, and a dated section lists the
 versions published. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/) (in `0.x`, a minor version may
@@ -12,8 +12,9 @@ break the API).
 ## [0.1.0] - 2026-12-03
 
 First publication on crates.io, every crate at 0.1.0: `tilefab-core`, `tilefab-term`,
-`tilefab-widget`, `tilefab-input`, `tilefab-session`, `tilefab` and `tilefab-demo`. The changes
-made before it, while nothing was published, are in the git history.
+`tilefab-widget`, `tilefab-input`, `tilefab-session`, `tilefab`, `tilefab-demo` and
+`tilefab-quickstart`. The changes made before it, while nothing was published, are in the git
+history.
 
 ### Added
 
@@ -67,6 +68,8 @@ made before it, while nothing was published, are in the git history.
 - `tilefab-demo`: a demo application, `cargo install tilefab-demo`: simulated tasks drawn with
   line widgets above a prompt; `tilefab-demo --version` gives the version and, in a build from
   a clone of the repository, the commit it was built from.
+- `tilefab-quickstart`: the program of the quickstart, `cargo install tilefab-quickstart`: a
+  progress bar at the bottom of the terminal, log lines above it.
 
 [Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.0...HEAD
 [0.1.0]: https://github.com/tilefab/tilefab/releases/tag/tilefab-v0.1.0
