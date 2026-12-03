@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use super::sim::{BlockStats, Sim};
+use super::sim::{BlockStats, Growth, Sim};
 use super::{Backend, MAX_PENDING_LINES, ScrollMode, Terminal, TerminalOptions, Viewport};
 use tilefab_core::convert::saturating_u16;
 use tilefab_core::{Position, Rect, Size, Style};
@@ -584,21 +584,42 @@ fn resize_redraws_the_whole_viewport_in_one_sync_block() {
 }
 
 #[test]
-fn resize_without_cursor_reply_keeps_the_viewport_row_when_the_screen_grows() {
+fn growth_moves_a_viewport_at_the_bottom_to_the_new_bottom() {
     // Screen filled: the viewport occupies the last 3 rows.
     let mut rig = Rig::new(12, 3, ScrollMode::Region);
     rig.commit(&[], &["a", "b", ">"]);
     assert_eq!(rig.term.area(), Rect::new(0, H - 3, W, 3));
-    // The terminal grows by 4 rows (added at the bottom) and does not reply to the query.
+    // The terminal grows by 4 rows, added at the bottom, and does not reply to the query.
+    // tilefab cannot tell this terminal from one that pulled scrollback lines down: it goes
+    // to the new bottom, which loses nothing. The copy of the old viewport stays above
+    // (known limitation, see the module header).
     rig.sim.resize(W, H + 4);
     rig.term.backend_mut().set_fixed_size(Size::new(W, H + 4));
     rig.term.backend_mut().fail_cursor_queries();
     let stats = rig.commit(&[], &["a", "b", ">"]);
     assert!(stats.erased_screen, "ESC[J expected on resize");
-    assert_eq!(rig.term.area(), Rect::new(0, H - 3, W, 3));
+    assert_eq!(rig.term.area(), Rect::new(0, H + 1, W, 3));
     let screen = rig.screen();
     assert_eq!(&screen[H as usize - 3..H as usize], ["a", "b", ">"]);
-    assert!(screen[H as usize..].iter().all(String::is_empty));
+    assert_eq!(screen[H as usize], "");
+    assert_eq!(&screen[H as usize + 1..], ["a", "b", ">"]);
+    assert_eq!(
+        rig.sim.all_lines()[..12],
+        (0..12).map(|i| format!("avant{i}")).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn growth_keeps_the_row_of_a_floating_viewport() {
+    // Nearly empty screen: the viewport floats at rows 1..4, blank rows below it.
+    let mut rig = Rig::new(1, 3, ScrollMode::Region);
+    rig.commit(&[], &["a", "b", ">"]);
+    rig.sim.resize_with(W, H + 4, Growth::PullScrollback);
+    rig.term.backend_mut().set_fixed_size(Size::new(W, H + 4));
+    rig.term.backend_mut().fail_cursor_queries();
+    rig.commit(&[], &["a", "b", ">"]);
+    assert_eq!(rig.term.area(), Rect::new(0, 1, W, 3));
+    assert_eq!(rig.sim.all_lines(), ["avant0", "a", "b", ">"]);
 }
 
 #[test]
@@ -625,6 +646,131 @@ fn resize_without_cursor_reply_fits_the_viewport_on_a_smaller_screen() {
     rig.commit(&[], &["a", "b", ">"]);
     assert_eq!(rig.term.area(), Rect::new(0, 2, W, 3));
     assert_eq!(&rig.screen()[2..], ["a", "b", ">"]);
+}
+
+// --- growing on a terminal that pulls scrollback lines back (xterm.js) ------------------------
+
+/// The line printed just above the live status row, that a resize must never erase.
+const FRESH: &str = "pass 6 done";
+const STATUS: [&str; 2] = ["pass 7 running", ">"];
+
+/// Screen full of logs, `FRESH` printed just above a 2-row status viewport at the bottom,
+/// the cursor on its last row. Then the window grows by 4 rows, xterm.js pulling 4
+/// scrollback lines back into the top rows: the content and the cursor move down by 4.
+fn grown_after_fresh_output() -> Rig {
+    let mut rig = Rig::new(15, 2, ScrollMode::Region);
+    rig.commit(&[FRESH], &STATUS);
+    assert_bottom(&rig, &STATUS);
+    assert_eq!(rig.sim.cursor.1, H - 1);
+    rig.sim.resize_with(W, H + 4, Growth::PullScrollback);
+    assert_eq!(
+        rig.sim.cursor.1,
+        H + 3,
+        "the cursor moves down with the content"
+    );
+    assert_eq!(rig.screen()[usize::from(H + 1)], FRESH);
+    rig
+}
+
+/// After the resize: `FRESH` is still there exactly once, and the viewport is at the bottom
+/// of the grown screen.
+fn assert_fresh_line_kept(rig: &Rig) {
+    let all = rig.sim.all_lines();
+    assert_eq!(
+        all.iter().filter(|line| *line == FRESH).count(),
+        1,
+        "the line above the viewport must survive the resize: {all:#?}"
+    );
+    let screen = rig.screen();
+    assert_eq!(&screen[usize::from(H + 2)..], STATUS, "screen: {screen:#?}");
+    assert_eq!(screen[usize::from(H + 1)], FRESH, "screen: {screen:#?}");
+    assert_eq!(rig.term.area(), Rect::new(0, H + 2, W, 2));
+}
+
+#[test]
+fn growth_pulling_scrollback_with_a_reply_after_the_reflow_keeps_the_line_above() {
+    let mut rig = grown_after_fresh_output();
+    let (x, y) = rig.sim.cursor;
+    rig.term.backend_mut().set_fixed_size(Size::new(W, H + 4));
+    rig.term.backend_mut().set_fixed_cursor(Position::new(x, y));
+    rig.commit(&[], &STATUS);
+    assert_fresh_line_kept(&rig);
+}
+
+#[test]
+fn growth_pulling_scrollback_with_a_reply_before_the_reflow_keeps_the_line_above() {
+    let mut rig = grown_after_fresh_output();
+    // The reply describes the screen before the pull-down: the cursor's old row.
+    rig.term.backend_mut().set_fixed_size(Size::new(W, H + 4));
+    rig.term
+        .backend_mut()
+        .set_fixed_cursor(Position::new(2, H - 1));
+    rig.commit(&[], &STATUS);
+    assert_fresh_line_kept(&rig);
+}
+
+#[test]
+fn growth_pulling_scrollback_without_a_cursor_reply_keeps_the_line_above() {
+    let mut rig = grown_after_fresh_output();
+    rig.term.backend_mut().set_fixed_size(Size::new(W, H + 4));
+    rig.term.backend_mut().fail_cursor_queries();
+    rig.commit(&[], &STATUS);
+    assert_fresh_line_kept(&rig);
+}
+
+#[test]
+fn growth_pulling_scrollback_with_a_size_behind_the_screen_keeps_the_line_above() {
+    let mut rig = grown_after_fresh_output();
+    // The emulator already has its 4 new rows, but the pty still reports 2 of them (two
+    // resize events in a row): the reply is beyond the reported screen.
+    let (x, y) = rig.sim.cursor;
+    rig.term.backend_mut().set_fixed_size(Size::new(W, H + 2));
+    rig.term.backend_mut().set_fixed_cursor(Position::new(x, y));
+    rig.commit(&[], &STATUS);
+    // The second resize event: the pty size catches up; the cursor is where tilefab left it.
+    let (x, y) = rig.sim.cursor;
+    rig.term.backend_mut().set_fixed_size(Size::new(W, H + 4));
+    rig.term.backend_mut().set_fixed_cursor(Position::new(x, y));
+    rig.commit(&[], &STATUS);
+    assert_fresh_line_kept(&rig);
+}
+
+#[test]
+fn a_cursor_reply_below_the_screen_puts_the_redraw_off_only_once() {
+    let mut rig = grown_after_fresh_output();
+    // A lasting mismatch: the reply stays below the reported screen.
+    rig.term.backend_mut().set_fixed_size(Size::new(W, H + 2));
+    rig.term
+        .backend_mut()
+        .set_fixed_cursor(Position::new(2, H + 3));
+    let stats = rig.commit(&[], &STATUS);
+    assert_eq!(
+        stats,
+        BlockStats::default(),
+        "the first draw writes nothing"
+    );
+    rig.commit(&[], &STATUS);
+    assert_eq!(rig.term.area(), Rect::new(0, H, W, 2));
+}
+
+#[test]
+fn growth_pulling_scrollback_needs_the_cursor_on_the_last_row() {
+    // xterm.js pulls lines back only while the cursor is on the last row: here it is higher,
+    // so the new rows are blank rows at the bottom.
+    let mut sim = Sim::new(W, H);
+    for i in 0..15 {
+        sim.feed_str(&format!("line{i}\r\n"));
+    }
+    sim.feed_str("\x1b[5;1H");
+    let before = sim.all_lines();
+    sim.resize_with(W, H + 4, Growth::PullScrollback);
+    assert_eq!(sim.cursor, (0, 4));
+    assert_eq!(sim.all_lines(), before);
+    assert!(
+        sim.screen_lines()[usize::from(H)..]
+            .iter()
+            .all(String::is_empty)
+    );
 }
 
 #[test]
