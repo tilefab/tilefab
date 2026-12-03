@@ -28,13 +28,13 @@ In the demo, a single UI loop owns the `Terminal`; nothing else writes to stdout
 
 | File | Role |
 |---|---|
-| `apps/widget-demo/src/main.rs` | terminal init, keyboard thread, UI loop (one frame = lines + height + drawing) |
-| `apps/widget-demo/src/app.rs` | `AppEvent`, app state, command parsing and execution |
-| `apps/widget-demo/src/ui.rs` | viewport rendering (one task line per row + prompt), wanted height |
-| `apps/widget-demo/src/line.rs` | the line widget of a task: lists of values, default composition, updates, local time |
-| `apps/widget-demo/src/logging.rs` | tracing `MakeWriter` that splits output into lines and sends them into the channel |
-| `apps/widget-demo/src/tasks.rs` | simulated tasks (`tokio::spawn` + `interval`) |
-| `apps/widget-demo/src/headless.rs` | degraded mode without a TTY |
+| `apps/tilefab-demo/src/main.rs` | terminal init, keyboard thread, UI loop (one frame = lines + height + drawing) |
+| `apps/tilefab-demo/src/app.rs` | `AppEvent`, app state, command parsing and execution |
+| `apps/tilefab-demo/src/ui.rs` | viewport rendering (one task line per row + prompt), wanted height |
+| `apps/tilefab-demo/src/line.rs` | the line widget of a task: lists of values, default composition, updates, local time |
+| `apps/tilefab-demo/src/logging.rs` | tracing `MakeWriter` that splits output into lines and sends them into the channel |
+| `apps/tilefab-demo/src/tasks.rs` | simulated tasks (`tokio::spawn` + `interval`) |
+| `apps/tilefab-demo/src/headless.rs` | degraded mode without a TTY |
 | `apps/quickstart/src/main.rs` | the program of `crates/tilefab/QUICKSTART.md`; its test checks that the quickstart and both READMEs show it verbatim |
 | `crates/tilefab-*`, `crates/tilefab` | the library: see below |
 | `crates/tilefab/examples/` | `fullscreen.rs` (full screen), `inline.rs` (variable-height viewport), `panic_report.rs` (a panic in the render function after a resize, for `check_default_terminal.py`), `session.rs` (the prompt session, for `check_session.py`) and `cell_alloc.rs` (allocations and time per frame: `cargo run --release --example cell_alloc`) |
@@ -51,7 +51,7 @@ In the demo, a single UI loop owns the `Terminal`; nothing else writes to stdout
 | `crates/tilefab-session` | `Session`: the prompt session (an owner thread for the terminal and the editor, a keyboard thread, cloneable `SessionWriter`s with backpressure, awaitable `SessionEvent`s, status rows, termination signals with the `signals` feature); `testing`: a simulated session | `tilefab-term`, `tilefab-input`, `tilefab-core`, `tilefab-widget` (optional), crossterm, `tokio::sync` |
 | `crates/tilefab` | façade: re-exports all of the above under `tilefab::…`; features `widget` and `input` (on by default), `tokio` and `signals` (the session) | the crates above |
 | `apps/quickstart` | the program of the quickstart | `tilefab` |
-| `apps/widget-demo` | the demo application (binary `widget-demo`) | `tilefab` |
+| `apps/tilefab-demo` | the demo application (binary `tilefab-demo`) | `tilefab` |
 
 `tilefab-widget` and `tilefab-input` do no input/output, so they are tested without a terminal, and neither depends on `tilefab-term`. `cargo test`, `cargo clippy`… at the root apply to the whole workspace.
 
@@ -86,7 +86,7 @@ cargo test --profile ci       # release build with overflow checks: the debug-on
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 cargo deny check                # advisories, bans, licenses (see deny.toml), sources
 cargo deny --manifest-path fuzz/Cargo.toml check   # the same for the fuzz crate (own Cargo.lock)
-cargo package -p tilefab-core … -p tilefab -p widget-demo   # each published crate built from its archive, as `cargo publish` will
+cargo package -p tilefab-core … -p tilefab -p tilefab-demo   # each published crate built from its archive, as `cargo publish` will
 cargo semver-checks -p tilefab-core … --baseline-rev <last v* tag>   # no breaking change without a new version
 ```
 
@@ -196,8 +196,8 @@ published.
 dependencies). Then `tools/bump_version.sh --tag <crate>...` creates the annotated
 `<crate>-vX.Y.Z` tag of each published crate and pushes them.
 
-`widget-demo --version` shows the version and, in a checkout of the repository, the commit it
-was built from (`apps/widget-demo/build.rs`): `0.2.0` at the `widget-demo-v0.2.0` tag,
+`tilefab-demo --version` shows the version and, in a checkout of the repository, the commit it
+was built from (`apps/tilefab-demo/build.rs`): `0.2.0` at the `tilefab-demo-v0.2.0` tag,
 `0.2.0+12.g8d0ce0c` 12 commits after it, `0.2.0+g8d0ce0c` with no tag of this version below the
 commit (the usual case before a publication).
 

@@ -7,7 +7,7 @@
 #   tools/record_check.sh <terminal|iterm> <scenario> [command [args…]]
 #
 #   scenario   file name in tools/scenarios/ (without .scn) or path to a .scn file
-#   command    program to launch (default: target/debug/widget-demo)
+#   command    program to launch (default: target/debug/tilefab-demo)
 #   args       its arguments: plain words such as flags (no quoting)
 #
 # Output: target/recordings/<date>-<terminal>-<scenario>.mov and .log (timestamped log).
@@ -38,7 +38,7 @@ export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TERM_NAME="${1:-}"
 SCENARIO="${2:-}"
-COMMAND="${3:-$ROOT/target/debug/widget-demo}"
+COMMAND="${3:-$ROOT/target/debug/tilefab-demo}"
 ARGS="${*:4}"
 # The command runs with TILEFAB_HISTORY= (no history file): recordings never touch the
 # user's history.

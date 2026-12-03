@@ -95,7 +95,7 @@ program ends, they are still there. Press `q` or Ctrl+C to stop early.
 
 Another look for the row: a bold name, a 30-cell bar drawn as a green line on a dark gray
 track, a bold green percentage. Paints such as `.G/K+` and looks such as `L` are described
-in the [guide](GUIDE.md#the-line-widget).
+in the [guide](https://github.com/tilefab/tilefab/blob/main/crates/tilefab/GUIDE.md#the-line-widget).
 
 ```rust
 use tilefab::{BuildError, Entry, LineWidget};
@@ -124,9 +124,9 @@ fn warn(terminal: &mut DefaultTerminal, text: &str) {
 
 ## Where to go next
 
-- The [guide](GUIDE.md) covers everything else: several rows and a variable height, a prompt
+- The [guide](https://github.com/tilefab/tilefab/blob/main/crates/tilefab/GUIDE.md) covers everything else: several rows and a variable height, a prompt
   with history and completion, logs from `tracing`, background threads, fullscreen mode,
   running without a terminal, and tests.
 - This program is also in the repository, as `apps/quickstart`: `cargo run -p quickstart`.
-- `cargo run --example inline` shows a viewport that grows and shrinks, and the `widget-demo`
+- `cargo run --example inline` shows a viewport that grows and shrinks, and the `tilefab-demo`
   application (`cargo run`) a complete program with tasks and a prompt.

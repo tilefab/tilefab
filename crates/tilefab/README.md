@@ -104,7 +104,7 @@ application with tables, lists and charts, ratatui is the better choice.
   keyboard and threads, the prompt, the prompt session with tokio, logs from `tracing`, running
   in a pipe, tests.
 - The API reference, on docs.rs.
-- The repository's [`widget-demo`](https://github.com/tilefab/tilefab/blob/main/apps/widget-demo/README.md) application, a
+- The repository's [`tilefab-demo`](https://github.com/tilefab/tilefab/blob/main/apps/tilefab-demo/README.md) application, a
   complete program built on tilefab.
 
 ## Cargo features

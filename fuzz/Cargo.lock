@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-core"
-version = "0.1.99"
+version = "0.1.0"
 dependencies = [
  "unicode-segmentation",
  "unicode-width",
@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-input"
-version = "0.1.99"
+version = "0.1.0"
 dependencies = [
  "crossterm",
  "libc",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-widget"
-version = "0.1.99"
+version = "0.1.0"
 dependencies = [
  "tilefab-core",
  "unicode-segmentation",

@@ -1,4 +1,4 @@
-# widget-demo
+# tilefab-demo
 
 Demo of the [tilefab](https://crates.io/crates/tilefab) TUI library: log lines scroll above an
 **inline viewport** that shows one progress bar per running task, with an input prompt on its last
@@ -21,8 +21,8 @@ shows everything at once.
 ## Install and run
 
 ```sh
-cargo install widget-demo
-widget-demo
+cargo install tilefab-demo
+tilefab-demo
 ```
 
 Or from a clone of the repository:
@@ -33,13 +33,13 @@ cd tilefab
 cargo run
 ```
 
-To hand a built binary to someone else, use `tools/dist.sh` (`target/dist/release/widget-demo`):
+To hand a built binary to someone else, use `tools/dist.sh` (`target/dist/release/tilefab-demo`):
 a plain release build holds paths under your home directory (the panic locations of the
 dependencies), and therefore your user name; the script rewrites them, then checks that none is
 left.
 
-`widget-demo --version` shows the version and, for a build from a clone of the repository, the
-commit it was built from (`0.2.0+12.g8d0ce0c`: 12 commits after the `widget-demo-v0.2.0` tag).
+`tilefab-demo --version` shows the version and, for a build from a clone of the repository, the
+commit it was built from (`0.2.0+12.g8d0ce0c`: 12 commits after the `tilefab-demo-v0.2.0` tag).
 
 Outside a terminal (stdin or stdout redirected), the tool switches to **degraded mode**: no UI, commands are read line by line from stdin and logs are written to stderr. When stdin ends, it waits for the started tasks to finish.
 

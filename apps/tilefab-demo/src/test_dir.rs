@@ -1,7 +1,7 @@
 //! Temporary directories for the tests.
 
 /// Prefix of the directories, to tell them apart in the temporary directory.
-const PREFIX: &str = "widget-demo";
+const PREFIX: &str = "tilefab-demo";
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
