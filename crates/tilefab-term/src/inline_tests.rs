@@ -886,6 +886,12 @@ fn run_session(
     let bytes = std::mem::take(term.backend_mut().writer_mut());
     sim.feed(&bytes);
     let mut labels = Vec::new();
+    // The size at the last draw, and whether the screen took another size since then: a
+    // resize and its undo between two draws are invisible to tilefab (it reads the size when
+    // it draws), while the simulator moved its content and cursor. Relative moves from the
+    // row tilefab knows may then reach past the top or bottom, where the terminal stops them:
+    // not a sequence beyond the screen.
+    let (mut drawn_size, mut other_size) = ((width, height), false);
 
     let final_ops = [
         Op::Resize {
@@ -905,6 +911,7 @@ fn run_session(
                 reply,
             } => {
                 (width, height) = (w, h);
+                other_size |= (w, h) != drawn_size;
                 sim.resize(w, h);
                 let backend = term.backend_mut();
                 backend.set_fixed_size(Size::new(w, h));
@@ -947,10 +954,12 @@ fn run_session(
                     String::from_utf8_lossy(&sim.outside_sync)
                 );
                 prop_assert!(
-                    sim.out_of_range.is_empty(),
+                    (other_size && (width, height) == drawn_size) || sim.out_of_range.is_empty(),
                     "sequences beyond the {width}x{height} screen: {:?}",
                     sim.out_of_range
                 );
+                sim.out_of_range.clear();
+                (drawn_size, other_size) = ((width, height), false);
                 if width > 0 && height > 0 {
                     let area = term.area();
                     prop_assert_eq!(area.width, width);
@@ -1162,5 +1171,77 @@ fn clear_screen_puts_the_viewport_at_the_top_in_one_block() {
         rig.commit(&more, &["status", "> xy"]);
         assert_bottom(&rig, &["status", "> xy"]);
         assert_eq!(rig.screen()[H as usize - 3], "more19", "{mode:?}");
+    }
+}
+
+// --- a resize the program learns of late ---------------------------------------------------
+
+/// A progress bar drawn every few milliseconds, with a log line now and then, while the
+/// terminal is resized: xterm.js (VS Code) resizes its screen, moving the content and the
+/// cursor, before the pty reports the new size, so tilefab draws frames meanwhile in the
+/// coordinates of the old screen. Every log line must be kept, once and in order, and no
+/// copy of the bar may be left above the viewport.
+fn resize_learned_late(mode: ScrollMode, heights: &[u16]) {
+    let mut rig = Rig::new(12, 1, mode);
+    let mut logs = Vec::new();
+    let mut frame = 0;
+    let mut tick = |rig: &mut Rig, log: bool| {
+        let line = format!("log{}", logs.len());
+        let bar = format!("bar {frame}");
+        frame += 1;
+        let inserted: &[&str] = if log { &[&line] } else { &[] };
+        rig.commit(inserted, &[&bar]);
+        if log {
+            logs.push(line);
+        }
+    };
+    for i in 0..4 {
+        tick(&mut rig, i % 2 == 0);
+    }
+    for &height in heights {
+        // The emulator resizes; the pty still reports the old size.
+        rig.sim.resize_with(W, height, Growth::PullScrollback);
+        for i in 0..4 {
+            tick(&mut rig, i % 2 == 0);
+        }
+        // The pty catches up: tilefab sees the new size and queries the cursor.
+        let (x, y) = rig.sim.cursor;
+        let backend = rig.term.backend_mut();
+        backend.set_fixed_size(Size::new(W, height));
+        backend.set_fixed_cursor(Position::new(x, y));
+        for i in 0..4 {
+            tick(&mut rig, i % 2 == 0);
+        }
+    }
+
+    let all = rig.sim.all_lines();
+    let kept: Vec<&String> = all.iter().filter(|line| line.starts_with("log")).collect();
+    assert_eq!(kept, logs.iter().collect::<Vec<_>>(), "lines: {all:#?}");
+    let bars = all.iter().filter(|line| line.starts_with("bar")).count();
+    assert_eq!(bars, 1, "copies of the bar: {all:#?}");
+    assert!(
+        all.last().is_some_and(|line| line.starts_with("bar")),
+        "{all:#?}"
+    );
+}
+
+#[test]
+fn a_growth_learned_late_keeps_every_line() {
+    for mode in [ScrollMode::Screen, ScrollMode::Fallback] {
+        resize_learned_late(mode, &[H + 3, H + 6]);
+    }
+}
+
+#[test]
+fn a_shrink_learned_late_keeps_every_line() {
+    for mode in [ScrollMode::Screen, ScrollMode::Fallback] {
+        resize_learned_late(mode, &[H - 2, H - 5]);
+    }
+}
+
+#[test]
+fn resizes_back_and_forth_learned_late_keep_every_line() {
+    for mode in [ScrollMode::Screen, ScrollMode::Fallback] {
+        resize_learned_late(mode, &[H + 4, H - 3, H + 2, H]);
     }
 }

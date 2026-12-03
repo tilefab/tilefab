@@ -59,7 +59,9 @@ pub enum ScrollMode {
     Screen,
     /// Scroll region (DECSTBM): only lines above the viewport move, the viewport is untouched,
     /// only the inserted lines are written. **May lose the scrollback**: the terminals that
-    /// delete the lines leaving a scroll region (see above) never show them again.
+    /// delete the lines leaving a scroll region (see above) never show them again. The region
+    /// is set in absolute rows: lines inserted while the terminal is being resized, before
+    /// the program learns the new size, may land on the wrong rows.
     Region,
     /// Like [`ScrollMode::Screen`], but the viewport is cleared before scrolling, then redrawn
     /// entirely: blank rows of the old viewport enter the scrollback below the lines, and the

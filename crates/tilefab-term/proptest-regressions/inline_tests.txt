@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc a2d83eff0193a9fc0401e4ca69dcb4ef0e47091abc445cb609a7e718a5440859 # shrinks to prefill = 0, ops = [Insert(2), Insert(3), Insert(3), Insert(1)]
+cc edc5db03ffb2bfdadbeef9498ccdac32477fc676a7655feb019d7334ebefeae4 # shrinks to mode = Screen, prefill = 0, ops = [Draw, Resize { width: 0, height: 0, reply: false }]

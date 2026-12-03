@@ -47,6 +47,18 @@
 //!   new bottom, as above), moved up just enough to stay on screen (anchored at the bottom)
 //!   when the screen shrinks. A warning is logged.
 //!
+//! The terminal resizes its screen, moving the content and the cursor, before the program
+//! learns the new size: xterm.js (VS Code) does so before the pty reports it, and frames
+//! are drawn meanwhile in the coordinates of the old screen. An inline viewport is therefore
+//! drawn with **relative** vertical moves, from the row of the real cursor (see
+//! [`super::backend`]): the writes follow the content wherever the terminal moved it,
+//! instead of landing on the lines printed above the viewport. After a resize, the cursor
+//! reply gives that row again; without a reply, the next move is absolute.
+//! **Known limitation**: [`ScrollMode::Region`] scrolls with a scroll region, which is set
+//! and reset in absolute rows: a log line inserted between the resize and the moment the
+//! program learns of it may still land on the wrong rows. [`ScrollMode::Screen`], the
+//! default, is not affected.
+//!
 //! # Lines that cannot be shown yet
 //!
 //! If the viewport fills the entire screen (`height == terminal height`), there is no room
@@ -303,6 +315,10 @@ impl<W: Write> Terminal<W> {
                     backend.abort_sync();
                     return Err(error);
                 }
+                // From here on, the cursor moves relative to where it stands (see
+                // `Backend::set_relative`): the writes follow the content when the terminal
+                // moves it on a resize the program has not learned yet.
+                backend.set_relative(true);
 
                 let area = Rect::new(0, top, screen.width, height);
                 Ok(Self {
@@ -727,12 +743,13 @@ impl<W: Write> Terminal<W> {
             None
         } else {
             // `None`: the size is out of date, write nothing until the next `draw`.
-            let Some(area) = self.area_after_resize(size) else {
+            let Some((area, row)) = self.area_after_resize(size) else {
                 return Ok(false);
             };
-            Some((size, area))
+            Some((size, area, row))
         };
-        let (screen, area) = resized.unwrap_or((self.screen, self.area));
+        let (screen, area) =
+            resized.map_or((self.screen, self.area), |(size, area, _)| (size, area));
 
         let new_height = self.wanted_height.clamp(1, max_viewport_height(screen));
         // How many inserted lines fit on screen with the viewport: apply larger batches
@@ -783,8 +800,8 @@ impl<W: Write> Terminal<W> {
         };
 
         self.backend.begin_sync()?;
-        if let Some((size, area)) = resized {
-            self.resize_inline(size, area)?;
+        if let Some((size, area, row)) = resized {
+            self.resize_inline(size, area, row)?;
             self.damaged = false;
         }
         let mut rows = if taken {
@@ -855,7 +872,8 @@ impl<W: Write> Terminal<W> {
             self.commit(chunk, row_width, new_height, false)?;
             *applied += chunk.len();
         }
-        self.backend.set_cursor_position(0, 0)?;
+        // The real top row, whatever the terminal did meanwhile.
+        self.backend.set_cursor_position_absolute(0, 0)?;
         self.backend.clear(ClearType::All)?;
         self.clear_requested = None;
         self.area = Rect::new(0, 0, self.screen.width, self.area.height);
@@ -912,8 +930,9 @@ impl<W: Write> Terminal<W> {
 
     /// Where the viewport goes after the screen changed to `size`, from the cursor position
     /// (see [`Terminal::cursor_after_resize`], whose `None` this returns), with a `debug`
-    /// event recording the decision. Writes nothing.
-    fn area_after_resize(&mut self, size: Size) -> Option<Rect> {
+    /// event recording the decision, and the row of the real cursor when the terminal
+    /// reported it (`None` when estimated). Writes nothing.
+    fn area_after_resize(&mut self, size: Size) -> Option<(Rect, Option<u16>)> {
         let cursor = self.cursor_after_resize(size)?;
         let area = self.resized_area(size, cursor.position);
         tracing::debug!(
@@ -925,7 +944,13 @@ impl<W: Write> Terminal<W> {
             new_area = ?area,
             "inline viewport repositioned after a resize"
         );
-        Some(area)
+        // The real cursor is on the row the terminal reported, unless `lowest_top` put the
+        // viewport lower than that reply says (a reply sent before the terminal pulled lines
+        // back from its scrollback): where the cursor stands then is a guess, and the next
+        // move is absolute.
+        let reply_top = i32::from(cursor.position.y) - self.cursor_offset();
+        let row = (cursor.queried && i32::from(area.y) <= reply_top).then_some(cursor.position.y);
+        Some((area, row))
     }
 
     /// Cursor position after a resize: queried from the terminal, or estimated if the query
@@ -990,17 +1015,22 @@ impl<W: Write> Terminal<W> {
     /// Where the viewport goes after a screen size change, the cursor being at `cursor`
     /// (see the module header). Writes nothing: [`Terminal::resize_inline`] moves it there.
     fn resized_area(&self, size: Size, cursor: Position) -> Rect {
-        // Where the cursor was within the viewport: the shell repositions it elsewhere itself,
-        // but this offset remains the best indication of the viewport's starting row.
-        let offset = self
-            .cursor_row
-            .saturating_sub(self.area.y)
-            .min(self.area.height.saturating_sub(1));
         // Never a screen with no rows here (see `draw_inline`).
         let height = self.wanted_height.clamp(1, max_viewport_height(size));
         let bottom_top = size.height.saturating_sub(height);
-        let top = cursor.y.saturating_sub(offset).max(self.lowest_top(size));
+        let top = (i32::from(cursor.y) - self.cursor_offset()).clamp(0, i32::from(u16::MAX));
+        let top = u16::try_from(top)
+            .unwrap_or(u16::MAX)
+            .max(self.lowest_top(size));
         Rect::new(0, top.min(bottom_top), size.width, height)
+    }
+
+    /// Where the real cursor stands relative to the viewport top: the terminal moves them
+    /// together, so this offset gives the viewport's row from the cursor's. Negative when the
+    /// last write was a line above the viewport (an inserted line, with the cursor hidden).
+    fn cursor_offset(&self) -> i32 {
+        let row = self.backend.row().unwrap_or(self.cursor_row);
+        (i32::from(row) - i32::from(self.area.y)).min(i32::from(self.area.height) - 1)
     }
 
     /// The lowest row where the viewport top may be after the screen grew to `size`, whatever
@@ -1026,8 +1056,14 @@ impl<W: Write> Terminal<W> {
         }
     }
 
-    /// Move the viewport to `area` (from [`Terminal::resized_area`]) on a screen of `size`.
-    fn resize_inline(&mut self, size: Size, area: Rect) -> io::Result<()> {
+    /// Move the viewport to `area` (from [`Terminal::resized_area`]) on a screen of `size`,
+    /// the real cursor being on `row` (`None`: unknown).
+    fn resize_inline(&mut self, size: Size, area: Rect, row: Option<u16>) -> io::Result<()> {
+        // The relative moves start from the row the terminal reported, in the coordinates it
+        // uses right now. Without a reply (the position was estimated), the real cursor may
+        // have moved with content the terminal pulled back from its scrollback: the move
+        // below is absolute, in the coordinates of the reported size.
+        self.backend.set_row(row);
         // `ESC[J` is allowed here: the screen content must be redrawn anyway.
         self.backend.set_cursor_position(0, area.y)?;
         self.backend.clear(ClearType::AfterCursor)?;
@@ -1120,6 +1156,7 @@ impl<W: Write> Terminal<W> {
             // and the diff rewrites what differs.
             self.backend.set_cursor_position(0, last_row)?;
             self.backend.append_lines(plan.scroll)?;
+            self.backend.set_row(Some(last_row));
             Ok(Scrolled::Shifted)
         } else {
             // Fallback (or region too small: terminals ignore single-line regions).
@@ -1132,6 +1169,7 @@ impl<W: Write> Terminal<W> {
             }
             self.backend.set_cursor_position(0, last_row)?;
             self.backend.append_lines(plan.scroll)?;
+            self.backend.set_row(Some(last_row));
             Ok(Scrolled::Blank)
         }
     }
@@ -1779,7 +1817,12 @@ mod tests {
             term.insert_before(1, |_| {});
             term.draw(blank).unwrap();
             let out = take(&mut term);
-            let wanted = format!("\x1b[{};3H", top + 1);
+            // Line feeds on the last row leave the real row known: the cursor goes back up
+            // relatively. A scroll region homes the cursor: it is placed again absolutely.
+            let wanted = match mode {
+                ScrollMode::Region => format!("\x1b[{};3H", top + 1),
+                _ => "\x1b[2A\x1b[3G".to_string(),
+            };
             assert!(
                 out.ends_with(&format!("{wanted}\x1b[?2026l")),
                 "{mode:?}: {out:?}"
