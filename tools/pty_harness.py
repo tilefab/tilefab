@@ -235,18 +235,24 @@ class Term:
         """Wait for the program to exit; return its exit code (None on timeout).
 
         `pump` sees the pty close (EIO) slightly before the process can be reaped:
-        poll until the status is available. The reverse happens too (on Linux): the status
-        is available before the last bytes are read, so they are drained until the pty
-        closes.
+        poll until the status is available. On Linux, the last bytes can also become
+        readable after both the EIO and the status: once the process has exited, keep
+        reading until nothing arrives for 0.3 s (at most 1 s).
         """
         deadline = time.monotonic() + timeout
         while self.exit_code is None and time.monotonic() < deadline:
             self.pump(0.05)
             self._reap()
         if self.exit_code is not None:
+            quiet = 0.3
             drain_deadline = time.monotonic() + 1.0
-            while not self._exited and time.monotonic() < drain_deadline:
-                self.pump(0.05)
+            last = time.monotonic()
+            while time.monotonic() - last < quiet and time.monotonic() < drain_deadline:
+                if self.pump(0.05):
+                    last = time.monotonic()
+                else:
+                    # After EIO, `pump` returns at once: do not spin.
+                    time.sleep(0.02)
         return self.exit_code
 
     def close(self) -> None:
