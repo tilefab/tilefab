@@ -50,8 +50,7 @@ impl LineBuffer {
     /// Replace the whole text (sanitized and truncated like a paste) and put the cursor at
     /// `cursor` (clamped, then moved to the next grapheme boundary if needed).
     pub(crate) fn set(&mut self, value: &str, cursor: usize) {
-        let value = sanitize(value);
-        self.text = truncate(&value, self.max_len).to_string();
+        self.text = sanitize(value, self.max_len);
         self.cursor = cursor;
         self.snap();
     }
@@ -95,10 +94,9 @@ impl LineBuffer {
     /// Replace `range` with `text` (sanitized and cut to fit `max_len`), and put the cursor
     /// after the inserted text. Return the number of bytes inserted.
     pub(crate) fn replace(&mut self, range: Range<usize>, text: &str) -> usize {
-        let text = sanitize(text);
         let room = self.max_len.saturating_sub(self.text.len() - range.len());
-        let text = truncate(&text, room);
-        self.text.replace_range(range.clone(), text);
+        let text = sanitize(text, room);
+        self.text.replace_range(range.clone(), &text);
         self.cursor = range.start + text.len();
         self.snap();
         text.len()
@@ -123,17 +121,23 @@ impl LineBuffer {
     }
 }
 
-/// `text` without control characters: `\r\n`, `\r`, `\n` and `\t` become one space each,
-/// the other control characters are removed.
+/// `text` without control characters, cut to `max_bytes` on a grapheme boundary: `\r\n`,
+/// `\r`, `\n` and `\t` become one space each, the other control characters are removed.
+/// The same as [`truncate`] applied to the whole sanitized text, without going through the
+/// rest of `text` (a paste of hundreds of megabytes for a line of a few kilobytes).
 ///
 /// The rule of the line editor, for a text typed or pasted into one line: a line break or a
 /// tab separates words, the other control characters have no visible form. The line widget
 /// (`tilefab-widget`, its log) replaces every control character with a space instead: it
 /// shows a text as it came, column for column.
-pub(crate) fn sanitize(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+pub(crate) fn sanitize(text: &str, max_bytes: usize) -> String {
+    // A character beyond `max_bytes`, so that a grapheme boundary at `max_bytes` is known
+    // (a boundary depends on the characters before it and on the one after it).
+    let mut out = String::with_capacity(text.len().min(max_bytes.saturating_add(4)));
     let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    while out.len() <= max_bytes
+        && let Some(c) = chars.next()
+    {
         match c {
             '\r' => {
                 // `\r\n` is one line break: one space.
@@ -147,6 +151,8 @@ pub(crate) fn sanitize(text: &str) -> String {
             c => out.push(c),
         }
     }
+    let end = truncate(&out, max_bytes).len();
+    out.truncate(end);
     out
 }
 
@@ -423,18 +429,46 @@ mod tests {
 
     #[test]
     fn sanitize_turns_line_breaks_and_tabs_into_single_spaces() {
-        assert_eq!(sanitize("a\r\nb\rc\nd\te"), "a b c d e");
-        assert_eq!(sanitize("\r\n\r\n"), "  ");
-        assert_eq!(sanitize("x\u{0}\u{7f}\u{9b}y"), "xy");
+        assert_eq!(sanitize("a\r\nb\rc\nd\te", usize::MAX), "a b c d e");
+        assert_eq!(sanitize("\r\n\r\n", usize::MAX), "  ");
+        assert_eq!(sanitize("x\u{0}\u{7f}\u{9b}y", usize::MAX), "xy");
         assert_eq!(
-            sanitize("access\u{202E}\u{2066}// check\u{2069}\u{2066}"),
+            sanitize("access\u{202E}\u{2066}// check\u{2069}\u{2066}", usize::MAX),
             "access// check"
         );
         assert_eq!(
-            sanitize("a\u{2028}b\u{2029}c"),
+            sanitize("a\u{2028}b\u{2029}c", usize::MAX),
             "a b c",
             "separators are line breaks"
         );
+    }
+
+    #[test]
+    fn sanitize_stops_at_max_bytes_on_a_grapheme_boundary() {
+        assert_eq!(sanitize("ab\ncd", 3), "ab ");
+        assert_eq!(sanitize("a\r\nb", 2), "a ");
+        // `é` written as `e` and a combining accent: not cut in two.
+        assert_eq!(sanitize("xe\u{301}y", 2), "x");
+        assert_eq!(sanitize("xe\u{301}y", 4), "xe\u{301}");
+        // A removed control character costs nothing.
+        assert_eq!(sanitize("\u{0}\u{0}ab", 2), "ab");
+        assert_eq!(sanitize("abc", 0), "");
+        // A huge paste for a short line: no copy of it is made.
+        let huge = "a\n".repeat(1 << 20);
+        let cut = sanitize(&huge, 4);
+        assert_eq!(cut, "a a ");
+        assert!(cut.capacity() <= 8, "capacity {}", cut.capacity());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn sanitize_agrees_with_truncating_the_whole_sanitized_text(
+            text in "[ae\u{301}\u{1F1EB}\u{1F1F7}\u{200D}\u{1F468}\r\n\t\u{0}\u{202E}é]{0,24}",
+            max_bytes in 0usize..40,
+        ) {
+            let whole = sanitize(&text, usize::MAX);
+            proptest::prop_assert_eq!(sanitize(&text, max_bytes), truncate(&whole, max_bytes));
+        }
     }
 
     #[test]
