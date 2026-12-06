@@ -156,6 +156,23 @@ fn flush_and_drop_queue_a_partial_line_and_crlf_is_one_line() {
 }
 
 #[test]
+fn a_long_line_without_a_line_break_is_cut_and_loses_nothing() {
+    let (session, terminal) = open(SessionOptions::new("> ").output_budget(4096));
+    // More than two lines of the maximum length (64 KiB), in one `write`.
+    let text = "0123456789".repeat(15_000);
+    let mut out = session.writer();
+    out.write_all(text.as_bytes()).unwrap();
+    drop(out);
+    session.finish_blocking(None).unwrap();
+    let drawn: String = terminal
+        .all_lines()
+        .into_iter()
+        .filter(|line| !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()))
+        .collect();
+    assert_eq!(drawn, text);
+}
+
+#[test]
 fn the_owner_thread_never_waits_for_the_budget() {
     let (session, terminal) = open(SessionOptions::new("> ").output_budget(0));
     // Exhaust the budget: the session cannot draw while the first frame is being made.

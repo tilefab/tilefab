@@ -19,7 +19,12 @@ use crate::shared::Shared;
 ///    (ending in `\n`; a `\r` just before it is removed) is queued, and all the complete
 ///    lines of one `write` call are queued together: another writer cannot come between
 ///    them. A `writeln!` of one preformatted string therefore prints a block of lines in
-///    one piece.
+///    one piece. Two bounds keep the memory in check: a line longer than 64 KiB is cut
+///    into lines of at most 64 KiB, as soon as that many bytes arrived without a `\n` (the
+///    cut never splits a UTF-8 character, nor an escape sequence started in its last 4 KiB,
+///    and the styling starts again after it); and the lines of a `write` call larger than
+///    [`output_budget`](crate::SessionOptions::output_budget) (at least 64 KiB) are
+///    queued in parts of at most that size, between which another writer can come.
 /// 2. **Nothing left behind.** `flush` queues the partial line, if any, as a complete line,
 ///    and so does dropping the writer.
 /// 3. **Filtered.** Each line is decoded as UTF-8 (invalid bytes become `U+FFFD`) and
@@ -29,7 +34,10 @@ use crate::shared::Shared;
 ///    [`output_budget`](crate::SessionOptions::output_budget) bytes are waiting to be drawn,
 ///    a `write` waits for the terminal to catch up, on every thread but the session's own
 ///    (which never waits: its writes, a `tracing` warning raised while it draws, may exceed
-///    the budget). Nothing is dropped while the session is open. This only happens under a
+///    the budget). With the parts of rule 1, the other threads never have more than the
+///    budget plus one part waiting (the part let in while the total was still below it),
+///    whatever they write: twice the budget, or the budget plus 64 KiB for a smaller one.
+///    Nothing is dropped while the session is open. This only happens under a
 ///    sustained flood of output, but it can then stall a tokio worker briefly. After a
 ///    failure (a terminal write error, a keyboard read error, a panic), the output not yet
 ///    drawn, then the `finish` message, go to the after-close destination (rule 5), in order;
@@ -131,15 +139,30 @@ impl std::fmt::Debug for SessionWriter {
 
 impl Write for SessionWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let Some(last) = buf.iter().rposition(|&byte| byte == b'\n') else {
-            self.partial.extend_from_slice(buf);
-            return Ok(buf.len());
-        };
-        self.partial.extend_from_slice(&buf[..last]);
-        let complete = std::mem::take(&mut self.partial);
-        let lines = complete.split(|&byte| byte == b'\n').map(decode).collect();
-        self.partial.extend_from_slice(&buf[last + 1..]);
-        self.shared.submit(lines)?;
+        let mut batch = Batch::new(self.shared.budget.max(MAX_LINE_BYTES));
+        let mut rest = buf;
+        while !rest.is_empty() {
+            if self.partial.len() >= MAX_LINE_BYTES {
+                // No `\n` in sight: the partial line is a complete one (rule 1).
+                let line = self.cut_partial();
+                batch.push(line, &self.shared)?;
+                continue;
+            }
+            // A `\n` right after `room` more bytes still ends a line of the maximum length.
+            let room = MAX_LINE_BYTES - self.partial.len();
+            let reach = rest.len().min(room + 1);
+            if let Some(end) = rest[..reach].iter().position(|&byte| byte == b'\n') {
+                self.partial.extend_from_slice(&rest[..end]);
+                let line = decode(&std::mem::take(&mut self.partial));
+                batch.push(line, &self.shared)?;
+                rest = &rest[end + 1..];
+            } else {
+                let taken = rest.len().min(room);
+                self.partial.extend_from_slice(&rest[..taken]);
+                rest = &rest[taken..];
+            }
+        }
+        batch.submit(&self.shared)?;
         Ok(buf.len())
     }
 
@@ -163,6 +186,91 @@ impl Drop for SessionWriter {
     fn drop(&mut self) {
         // A `Drop` cannot report an error: `flush` does.
         let _ = self.flush();
+    }
+}
+
+impl SessionWriter {
+    /// Split the partial line, [`MAX_LINE_BYTES`] long, at [`cut_point`]: return the
+    /// complete line before the cut, keep the rest as the partial line.
+    fn cut_partial(&mut self) -> String {
+        let rest = self.partial.split_off(cut_point(&self.partial));
+        decode(&std::mem::replace(&mut self.partial, rest))
+    }
+}
+
+/// Most bytes of one line: a longer one is cut (rule 1), so that output without `\n` (a
+/// progress bar redrawn with `\r`, binary data) cannot grow a partial line without bound.
+const MAX_LINE_BYTES: usize = 64 * 1024;
+/// How far back from the cut an escape sequence is looked for (see [`cut_point`]): more than
+/// an SGR or a hyperlink (`OSC 8`) needs.
+const ESCAPE_WINDOW: usize = 4 * 1024;
+
+/// Where to cut `line`, a partial line that reached [`MAX_LINE_BYTES`]: before the last ESC of
+/// its last [`ESCAPE_WINDOW`] bytes, so that an escape sequence is not split into a start
+/// dropped as truncated and a tail shown as text; otherwise at its end, or before its last
+/// character if the next bytes complete it. Always more than 0 for a line that long.
+fn cut_point(line: &[u8]) -> usize {
+    let end = line.len();
+    let window = end.saturating_sub(ESCAPE_WINDOW);
+    if let Some(escape) = line[window..].iter().rposition(|&byte| byte == 0x1b)
+        && window + escape > 0
+    {
+        return window + escape;
+    }
+    // The first byte of the last character: the others are `0b10xx_xxxx`.
+    let Some(lead) = (end.saturating_sub(4)..end)
+        .rev()
+        .find(|&i| line[i] & 0xc0 != 0x80)
+    else {
+        return end;
+    };
+    let length = match line[lead] {
+        0xc0..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf7 => 4,
+        _ => 1,
+    };
+    if lead + length > end && lead > 0 {
+        lead
+    } else {
+        end
+    }
+}
+
+/// The complete lines of one `write` call, queued in parts of at most `limit` bytes (rule 1).
+struct Batch {
+    lines: Vec<String>,
+    bytes: usize,
+    limit: usize,
+}
+
+impl Batch {
+    fn new(limit: usize) -> Self {
+        Self {
+            lines: Vec::new(),
+            bytes: 0,
+            limit,
+        }
+    }
+
+    /// Add `line`, after queuing the lines so far if it would take the part over the limit.
+    fn push(&mut self, line: String, shared: &Shared) -> io::Result<()> {
+        let bytes = line.len() + 1;
+        if !self.lines.is_empty() && self.bytes.saturating_add(bytes) > self.limit {
+            self.submit(shared)?;
+        }
+        self.bytes += bytes;
+        self.lines.push(line);
+        Ok(())
+    }
+
+    /// Queue the lines so far, if any.
+    fn submit(&mut self, shared: &Shared) -> io::Result<()> {
+        self.bytes = 0;
+        if self.lines.is_empty() {
+            return Ok(());
+        }
+        shared.submit(std::mem::take(&mut self.lines))
     }
 }
 
@@ -255,5 +363,107 @@ fn named_index(color: Color) -> u8 {
         Color::LightCyan => 14,
         Color::White => 15,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::sync::Arc;
+
+    use super::{MAX_LINE_BYTES, SessionWriter};
+    use crate::AfterClose;
+    use crate::shared::{Item, Shared};
+
+    /// A writer on a session with `budget` and no owner thread: the test thread stands for
+    /// it, so that writes never wait, and the queue is read with [`parts`].
+    fn writer(budget: usize) -> SessionWriter {
+        let shared = Shared::new(budget, AfterClose::Discard);
+        shared.owner.set(std::thread::current().id()).unwrap();
+        SessionWriter::new(Arc::new(shared))
+    }
+
+    /// The lines of each part queued, in order.
+    fn parts(writer: &SessionWriter) -> Vec<Vec<String>> {
+        writer
+            .shared
+            .lock()
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Output { lines, .. } => lines.clone(),
+                _ => panic!("only output is queued"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn output_without_a_line_break_is_cut_at_the_maximum_line_length() {
+        let mut out = writer(usize::MAX);
+        let text = "0123456789".repeat(MAX_LINE_BYTES / 4);
+        // Small writes, as `io::copy` makes them.
+        for chunk in text.as_bytes().chunks(1000) {
+            out.write_all(chunk).unwrap();
+            assert!(out.partial.len() <= MAX_LINE_BYTES, "{}", out.partial.len());
+        }
+        out.flush().unwrap();
+        let lines: Vec<String> = parts(&out).into_iter().flatten().collect();
+        assert!(lines.iter().all(|line| line.len() <= MAX_LINE_BYTES));
+        assert_eq!(lines.len(), text.len().div_ceil(MAX_LINE_BYTES));
+        assert_eq!(lines.concat(), text, "nothing lost, nothing added");
+    }
+
+    #[test]
+    fn a_cut_splits_neither_an_escape_sequence_nor_a_character() {
+        let mut out = writer(usize::MAX);
+        let before = "a".repeat(MAX_LINE_BYTES - 10);
+        let colored = format!("\x1b[31m{}", "b".repeat(20));
+        writeln!(out, "{before}{colored}").unwrap();
+        assert_eq!(parts(&out), [vec![before, colored]]);
+
+        let mut out = writer(usize::MAX);
+        let before = "a".repeat(MAX_LINE_BYTES - 1);
+        // `é` is two bytes: the first one is the last byte the line can hold.
+        writeln!(out, "{before}é").unwrap();
+        assert_eq!(parts(&out), [vec![before, "é".to_string()]]);
+    }
+
+    #[test]
+    fn a_write_larger_than_the_budget_is_queued_in_parts() {
+        let budget = 2 * MAX_LINE_BYTES;
+        let mut out = writer(budget);
+        let lines: Vec<String> = (0..1000).map(|i| format!("{i:04}").repeat(256)).collect();
+        out.write_all(format!("{}\n", lines.join("\n")).as_bytes())
+            .unwrap();
+        let parts = parts(&out);
+        assert!(parts.len() >= 7, "{} parts", parts.len());
+        for part in &parts {
+            let bytes: usize = part.iter().map(|line| line.len() + 1).sum();
+            assert!(bytes <= budget, "a part of {bytes} bytes");
+        }
+        assert_eq!(parts.concat(), lines, "every line, in order");
+
+        // A smaller budget: parts of 64 KiB, so that a long line still fits in one.
+        let mut out = writer(10);
+        out.write_all(format!("{}\n", lines.join("\n")).as_bytes())
+            .unwrap();
+        for part in parts_of(&out) {
+            assert!(part <= MAX_LINE_BYTES, "a part of {part} bytes");
+        }
+    }
+
+    /// The size of each part queued, in bytes.
+    fn parts_of(writer: &SessionWriter) -> Vec<usize> {
+        parts(writer)
+            .iter()
+            .map(|part| part.iter().map(|line| line.len() + 1).sum())
+            .collect()
+    }
+
+    #[test]
+    fn a_small_write_stays_one_part() {
+        let mut out = writer(10);
+        write!(out, "a\nb\nc\n").unwrap();
+        assert_eq!(parts(&out), [vec!["a", "b", "c"]]);
     }
 }

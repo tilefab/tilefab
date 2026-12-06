@@ -36,7 +36,9 @@ elsewhere (logs, command output, user input). In scope, for example:
 - text passed to tilefab that reaches the terminal as an escape sequence or a control
   character: tilefab is meant to filter them on every path to the screen (cells,
   `Text::from_ansi`, the line editor, pastes, the history, a session's writers keep SGR
-  styles only), bidi controls included;
+  styles only), bidi controls included; and text that `Text::from_ansi` lets through but
+  hides from view while it is still copied with a selection (it ignores SGR `8`,
+  *concealed*, for that reason);
 - the history file of the line editor: read or written through a path an attacker controls,
   or left readable by other users. It is meant to be private (mode `0o600`, directory
   `0o700`); a symbolic link given as its path is resolved once, when the history is loaded,
