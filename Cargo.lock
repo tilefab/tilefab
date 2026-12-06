@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "proptest",
  "unicode-segmentation",
