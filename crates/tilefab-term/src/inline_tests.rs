@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use super::sim::{BlockStats, Growth, Sim};
-use super::{Backend, MAX_PENDING_LINES, ScrollMode, Terminal, TerminalOptions, Viewport};
+use super::{Backend, Frame, MAX_PENDING_LINES, ScrollMode, Terminal, TerminalOptions, Viewport};
 use tilefab_core::convert::saturating_u16;
 use tilefab_core::{Position, Rect, Size, Style};
 
@@ -855,6 +855,16 @@ fn op() -> impl proptest::strategy::Strategy<Value = Op> {
     ]
 }
 
+/// Draw `~` at the start of each row of the viewport, so that a viewport row is recognized
+/// wherever it lands; return the viewport area.
+fn fill_viewport(frame: &mut Frame<'_>) -> Rect {
+    let area = frame.area();
+    for y in area.top()..area.bottom() {
+        frame.buffer_mut().set_string(area.x, y, "~", Style::new());
+    }
+    area
+}
+
 /// Run `ops` on a 14x9 inline terminal and its simulator, then restore a normal size and
 /// draw. After every draw: no error, nothing outside a synchronized block, no sequence
 /// beyond the screen, and (when the screen has rows and columns) a viewport on screen.
@@ -890,8 +900,11 @@ fn run_session(
     // resize and its undo between two draws are invisible to tilefab (it reads the size when
     // it draws), while the simulator moved its content and cursor. Relative moves from the
     // row tilefab knows may then reach past the top or bottom, where the terminal stops them:
-    // not a sequence beyond the screen.
-    let (mut drawn_size, mut other_size) = ((width, height), false);
+    // not a sequence beyond the screen. tilefab's row stays wrong (`stale`) until it is the
+    // real one again: a move stopped by the edge, or an absolute move once the row is
+    // unknown; not after the next frame (an unchanged frame writes nothing, and a frame may
+    // move as far as the error). A resize tilefab sees puts it right at once.
+    let (mut drawn_size, mut other_size, mut stale) = ((width, height), false, false);
 
     let final_ops = [
         Op::Resize {
@@ -939,13 +952,11 @@ fn run_session(
             Op::SetHeight(h) => term.set_height(h),
             Op::Draw => {
                 let drawn = term.draw(|frame| {
-                    let area = frame.area();
-                    for y in area.top()..area.bottom() {
-                        frame.buffer_mut().set_string(area.x, y, "~", Style::new());
-                    }
+                    let area = fill_viewport(frame);
                     frame.set_cursor_position((area.x, area.bottom().saturating_sub(1)));
                 });
                 prop_assert!(drawn.is_ok(), "draw failed: {drawn:?}");
+                stale = (width, height) == drawn_size && (stale || other_size);
                 let bytes = std::mem::take(term.backend_mut().writer_mut());
                 sim.feed(&bytes);
                 prop_assert!(
@@ -954,11 +965,12 @@ fn run_session(
                     String::from_utf8_lossy(&sim.outside_sync)
                 );
                 prop_assert!(
-                    (other_size && (width, height) == drawn_size) || sim.out_of_range.is_empty(),
+                    stale || sim.out_of_range.is_empty(),
                     "sequences beyond the {width}x{height} screen: {:?}",
                     sim.out_of_range
                 );
                 sim.out_of_range.clear();
+                stale &= term.backend().row().is_some_and(|row| row != sim.cursor.1);
                 (drawn_size, other_size) = ((width, height), false);
                 if width > 0 && height > 0 {
                     let area = term.area();
@@ -1045,10 +1057,7 @@ fn run_scrollback(
             Op::SetHeight(h) => term.set_height(h),
             Op::Draw => {
                 term.draw(|frame| {
-                    let area = frame.area();
-                    for y in area.top()..area.bottom() {
-                        frame.buffer_mut().set_string(area.x, y, "~", Style::new());
-                    }
+                    fill_viewport(frame);
                 })
                 .unwrap();
                 sim.feed(&std::mem::take(term.backend_mut().writer_mut()));
