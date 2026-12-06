@@ -172,17 +172,24 @@ fn a_long_line_without_a_line_break_is_cut_and_loses_nothing() {
     assert_eq!(drawn, text);
 }
 
-#[test]
-fn output_is_wrapped_at_the_width_it_is_drawn_at() {
-    let (session, terminal) = open(SessionOptions::new("> "));
-    // Hold the owner thread, so that the line and the resize reach it in one batch.
+/// Keep the owner thread busy until the returned sender is used (or dropped): what is queued
+/// meanwhile reaches it in one batch.
+fn hold_owner(session: &Session) -> std::sync::mpsc::Sender<()> {
     let (release, wait) = std::sync::mpsc::channel::<()>();
     let (held, is_held) = std::sync::mpsc::channel();
     session.shared().push(Item::Run(Box::new(move || {
         held.send(()).unwrap();
-        wait.recv().unwrap();
+        let _ = wait.recv();
     })));
     is_held.recv_timeout(Duration::from_secs(10)).unwrap();
+    release
+}
+
+#[test]
+fn output_is_wrapped_at_the_width_it_is_drawn_at() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    // The line and the resize reach the owner thread in one batch.
+    let release = hold_owner(&session);
     let mut out = session.writer();
     writeln!(out, "{}", "0123456789".repeat(16)).unwrap();
     terminal.resize(Size::new(30, 24));
@@ -540,9 +547,12 @@ fn undrawn_output_is_discarded_on_request() {
     let stderr = capture_stderr(&session, false);
     let mut out = session.writer();
     terminal.fail_writes();
+    // Held: the failed draw cannot close the session before every line is written.
+    let release = hold_owner(&session);
     for i in 0..100 {
         writeln!(out, "undrawn {i}").unwrap();
     }
+    drop(release);
     let error = session.finish_blocking(None).unwrap_err();
     assert_eq!(error.to_string(), "injected write error");
     assert_eq!(text_of(&stderr), "");
