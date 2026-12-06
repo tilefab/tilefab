@@ -77,7 +77,7 @@ explains each line.
   as events to `await`, status rows above the prompt, Tab completion; termination signals
   restore the terminal (feature `signals`).
 - **Safe output**: `Text::from_ansi` keeps the SGR colors of a text and removes every other
-  escape sequence, control character and bidi control.
+  escape sequence, control character and bidi control, and the *hidden* attribute.
 - Fullscreen mode too, a test backend, and no `unsafe` code.
 
 ## Compared to other crates

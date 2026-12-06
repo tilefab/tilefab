@@ -32,8 +32,10 @@ pub struct SessionOptions {
     /// library shows).
     pub echo_submitted: bool,
     /// Most bytes of output queued by the writers and not yet drawn (default
-    /// [`DEFAULT_OUTPUT_BUDGET`], 16 MiB). Beyond it, writes wait for the terminal: see
-    /// [`SessionWriter`](crate::SessionWriter).
+    /// [`DEFAULT_OUTPUT_BUDGET`], 16 MiB). Beyond it, writes wait for the terminal, and a
+    /// larger `write` call is queued in parts of at most this size (64 KiB at least): see
+    /// [`SessionWriter`](crate::SessionWriter). It counts the bytes written, not the memory
+    /// the lines take once styled and wrapped.
     pub output_budget: usize,
     /// Scroll mode of the inline terminal (default [`ScrollMode::Screen`]).
     pub scroll_mode: ScrollMode,

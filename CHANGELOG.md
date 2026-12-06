@@ -9,6 +9,20 @@ break the API).
 
 ## [Unreleased]
 
+### Security
+
+- `tilefab-core`: `Text::from_ansi` and `Line::from_ansi` ignore SGR `8` (*hidden*,
+  *concealed*). Terminals keep concealed text and copy it with a selection: hostile input could
+  show `ls` while the user copied `curl …|sh; ls`. `Modifier::HIDDEN` stays available in a
+  `Style` set by the application.
+- `tilefab-session`: a `SessionWriter` no longer holds an unbounded partial line, nor queues an
+  unbounded `write` at once. A line is cut after 64 KiB without `\n` (never inside a UTF-8
+  character, nor inside an escape sequence started in its last 4 KiB), and the lines of a
+  `write` call larger than `output_budget` (64 KiB at least) are queued in parts of at most
+  that size, so the other threads never have more than the budget plus one part waiting.
+  Output relayed from a program that writes no line break (a progress bar redrawn with `\r`,
+  binary data) used to grow without bound.
+
 ## [tilefab-term 0.1.2] - 2026-12-03
 
 ### Fixed

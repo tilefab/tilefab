@@ -186,7 +186,9 @@ control character is drawn as nothing. Output already styled with SGR sequences 
 the colors of a logger or of another tool) is converted with `Text::from_ansi`, or
 `Line::from_ansi` for a single line: the colors and attributes become styles, and everything
 else (cursor moves, screen clears, OSC strings such as clipboard writes, bidi controls) is
-removed, so text from an untrusted source is safe to print.
+removed, so text from an untrusted source is safe to print. The *hidden* attribute (`ESC[8m`)
+is ignored as well: terminals still copy concealed text with a selection, so it could make a
+user copy a command other than the one shown.
 
 ```rust
 use tilefab::{Color, DefaultTerminal, Text};
@@ -1182,7 +1184,8 @@ the viewport before scrolling, for terminals that handle the rest poorly. Choose
   until the viewport shrinks. `insert_rows` never drops any: the rows stay in the
   application's queue.
 - **Escape sequences and bidi controls** never reach the terminal: a control character is drawn
-  as nothing, and `Text::from_ansi` keeps only SGR styling. The bidi controls (embeddings,
+  as nothing, and `Text::from_ansi` keeps only SGR styling (without the *hidden* attribute,
+  whose text a selection would still copy). The bidi controls (embeddings,
   overrides, isolates and marks) and the line and paragraph separators are removed on every
   path too (cells, widgets, the line editor and its history, `from_ansi`): `is_forbidden` is
   the rule, and it cannot be turned off. Text that relies on explicit bidi controls (rare in a
