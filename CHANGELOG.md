@@ -23,6 +23,19 @@ break the API).
   Output relayed from a program that writes no line break (a progress bar redrawn with `\r`,
   binary data) used to grow without bound.
 
+### Fixed
+
+- `tilefab-input`: when the history file is compacted, the lines another instance wrote since
+  the load are read again from the start of a line. If another instance rewrote the file
+  meanwhile (recognized by its identity on Unix, by a shorter length elsewhere), its new file is
+  read instead of from the old length. Before, a fragment of a line could become an entry.
+
+### Changed
+
+- `tilefab-session`: output waiting for room on screen is kept once, as lines, and wrapped only
+  when the terminal has room for it. It used to be kept twice, as lines and as wrapped rows,
+  from the moment it was queued.
+
 ## [tilefab-term 0.1.2] - 2026-12-03
 
 ### Fixed

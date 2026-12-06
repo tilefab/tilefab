@@ -40,15 +40,46 @@ const KEYBOARD_JOIN: std::time::Duration = std::time::Duration::from_millis(500)
 /// How long `finish` keeps printing what writers send meanwhile before making them wait.
 const DRAIN_TIME: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Output waiting for room above the viewport: the rows of one `write` call (or an echo),
+/// Output waiting for room above the viewport: the lines of one `write` call (or an echo),
 /// the bytes it counts in the budget, and whether a `clear_screen` follows it.
+///
+/// The lines are wrapped only when the terminal has room for them (see [`Entry::refill`]),
+/// at the width of that moment: what waits is kept once, as lines, never also as rows.
 struct Entry {
+    /// The rows of the lines wrapped already and not handed over yet.
     rows: VecDeque<Line<'static>>,
+    /// The lines not wrapped yet: what goes to the after-close destination, after `rows`,
+    /// if the session fails first.
+    source: VecDeque<Line<'static>>,
     bytes: usize,
     clear: bool,
-    /// The lines before wrapping, kept until the first row is handed over: what goes to the
-    /// after-close destination if the session fails first.
-    source: Vec<Line<'static>>,
+}
+
+impl Entry {
+    /// An entry that clears the screen once the output before it is in.
+    fn clear() -> Self {
+        Self {
+            rows: VecDeque::new(),
+            source: VecDeque::new(),
+            bytes: 0,
+            clear: true,
+        }
+    }
+
+    /// Wrap the next lines at `width`, until `rows` holds `room` rows or every line is
+    /// wrapped. With `width` 0, the lines move as they are: `insert_rows` wraps them once the
+    /// screen has columns again.
+    fn refill(&mut self, room: usize, width: u16) {
+        while self.rows.len() < room
+            && let Some(line) = self.source.pop_front()
+        {
+            if width == 0 {
+                self.rows.push_back(line);
+            } else {
+                self.rows.extend(wrap_lines([line], width));
+            }
+        }
+    }
 }
 
 pub(crate) struct Owner<S: Screen> {
@@ -179,12 +210,7 @@ impl<S: Screen> Owner<S> {
                     self.editor.add_history(&line);
                     self.keep_history_error();
                 }
-                Item::ClearScreen => self.entries.push_back(Entry {
-                    rows: VecDeque::new(),
-                    bytes: 0,
-                    clear: true,
-                    source: Vec::new(),
-                }),
+                Item::ClearScreen => self.entries.push_back(Entry::clear()),
                 Item::Prompt(prompt) => self.prompt = prompt,
                 Item::Status { rows, lines, bytes } => {
                     if !lines.is_empty() {
@@ -229,12 +255,7 @@ impl<S: Screen> Owner<S> {
             }
             EditorEvent::Eof => self.send(SessionEvent::Eof),
             // Ctrl+L: like `Session::clear_screen`, after the output already queued.
-            EditorEvent::ClearScreen => self.entries.push_back(Entry {
-                rows: VecDeque::new(),
-                bytes: 0,
-                clear: true,
-                source: Vec::new(),
-            }),
+            EditorEvent::ClearScreen => self.entries.push_back(Entry::clear()),
             // `Changed`, `Ignored`: the next frame redraws the line.
             _ => {}
         }
@@ -251,21 +272,13 @@ impl<S: Screen> Owner<S> {
         self.queue_rows(lines, bytes);
     }
 
-    /// Queue `lines`, wrapped at the screen width, as one entry of `bytes` bytes.
+    /// Queue `lines` as one entry of `bytes` bytes, wrapped when handed over.
     fn queue_rows(&mut self, lines: Vec<Line<'static>>, bytes: usize) {
-        let width = self.screen.terminal().area().width;
-        // Without columns, nothing can be wrapped: the lines wait as they are, and
-        // `insert_rows` wraps them once the screen has columns again.
-        let rows = if width == 0 {
-            lines.clone().into()
-        } else {
-            wrap_lines(lines.iter().cloned(), width).into()
-        };
         self.entries.push_back(Entry {
-            rows,
+            rows: VecDeque::new(),
+            source: lines.into(),
             bytes,
             clear: false,
-            source: lines,
         });
     }
 
@@ -307,29 +320,34 @@ impl<S: Screen> Owner<S> {
         let mut released = 0;
         while let Some(entry) = self.entries.front_mut() {
             let terminal = self.screen.terminal();
-            if !entry.rows.is_empty() {
+            loop {
+                // Only the lines the terminal has room for are wrapped.
+                let room = terminal.pending_room();
+                entry.refill(room, terminal.area().width);
+                if room == 0 || entry.rows.is_empty() {
+                    break;
+                }
                 // The rows that fit, copied for `in_flight`; `insert_rows` gives back (wrapped
                 // again) those that turn out wider than the screen.
-                let fit = terminal.pending_room().min(entry.rows.len());
+                let fit = room.min(entry.rows.len());
                 let mut batch: VecDeque<Line<'static>> = entry.rows.drain(..fit).collect();
                 let snapshot: Vec<Line<'static>> = batch.iter().cloned().collect();
                 let moved = terminal.insert_rows(&mut batch);
-                if moved > 0 {
-                    // Partly handed over: only its remaining rows are still in `entries`.
-                    entry.source.clear();
-                    if moved == snapshot.len() {
-                        self.in_flight.extend(snapshot);
-                    } else {
-                        // Wrapped again: the rows moved are the first pieces of `snapshot`.
-                        self.in_flight.extend(snapshot.into_iter().take(moved));
-                    }
+                if moved == snapshot.len() {
+                    self.in_flight.extend(snapshot);
+                } else {
+                    // Wrapped again: the rows moved are the first pieces of `snapshot`.
+                    self.in_flight.extend(snapshot.into_iter().take(moved));
                 }
                 while let Some(row) = batch.pop_back() {
                     entry.rows.push_front(row);
                 }
-                if !entry.rows.is_empty() {
+                if moved == 0 {
                     break;
                 }
+            }
+            if !entry.rows.is_empty() || !entry.source.is_empty() {
+                break;
             }
             if entry.clear {
                 terminal.clear_screen();
@@ -371,16 +389,13 @@ impl<S: Screen> Owner<S> {
     }
 
     /// The output not drawn: the rows of the failed frame (some may have reached the screen:
-    /// shown twice rather than lost), then what waits in `entries` (the original lines of
-    /// an entry not started, the remaining rows of one partly handed over).
+    /// shown twice rather than lost), then what waits in `entries` (the remaining rows of a
+    /// line partly handed over, then the original lines not wrapped yet).
     fn take_undrawn(&mut self) -> Vec<Line<'static>> {
         let mut undrawn: Vec<Line<'static>> = self.in_flight.drain(..).collect();
         for entry in self.entries.drain(..) {
-            if entry.source.is_empty() {
-                undrawn.extend(entry.rows);
-            } else {
-                undrawn.extend(entry.source);
-            }
+            undrawn.extend(entry.rows);
+            undrawn.extend(entry.source);
             self.shared.release(entry.bytes);
         }
         undrawn
@@ -518,4 +533,54 @@ impl<S: Screen> Owner<S> {
 /// Run `f`, turning a panic into an error.
 fn catch(f: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(panicked()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use tilefab_core::text::Line;
+
+    use super::Entry;
+
+    fn entry(lines: &[&str]) -> Entry {
+        Entry {
+            rows: VecDeque::new(),
+            source: lines
+                .iter()
+                .map(|line| Line::from(line.to_string()))
+                .collect(),
+            bytes: 0,
+            clear: false,
+        }
+    }
+
+    fn widths(rows: &VecDeque<Line<'static>>) -> Vec<usize> {
+        rows.iter().map(Line::width).collect()
+    }
+
+    #[test]
+    fn only_the_lines_the_room_takes_are_wrapped() {
+        let long = "x".repeat(100);
+        let mut entry = entry(&[&long, &long, &long]);
+        entry.refill(0, 40);
+        assert!(entry.rows.is_empty(), "no room: nothing wrapped");
+        assert_eq!(entry.source.len(), 3);
+        // Room for 2 rows: the first line is wrapped whole (3 rows), the others wait as lines.
+        entry.refill(2, 40);
+        assert_eq!(widths(&entry.rows), [40, 40, 20]);
+        assert_eq!(entry.source.len(), 2);
+        entry.rows.clear();
+        entry.refill(5, 50);
+        assert_eq!(widths(&entry.rows), [50, 50, 50, 50]);
+        assert!(entry.source.is_empty());
+    }
+
+    #[test]
+    fn without_columns_the_lines_move_unwrapped() {
+        let mut entry = entry(&["abc", "", "de"]);
+        entry.refill(2, 0);
+        assert_eq!(widths(&entry.rows), [3, 0]);
+        assert_eq!(entry.source.len(), 1);
+    }
 }

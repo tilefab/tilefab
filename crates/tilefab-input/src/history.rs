@@ -62,7 +62,10 @@ impl History {
     /// it is rewritten: through a new temporary file in the same directory (created with a
     /// name nobody else uses, never through an existing file or symbolic link) and a rename.
     /// Just before the rename, the lines another instance appended since the load are read
-    /// again and kept; a line appended at that very instant can still be lost.
+    /// again and kept; if another instance rewrote the file meanwhile (a new file at the
+    /// path, or, where files have no identity, a shorter one), the lines of its new file are
+    /// kept instead, after those loaded here. A line cut by where the reading starts is never
+    /// kept. A line appended at that very instant can still be lost.
     ///
     /// A missing file is not an error; its directory is created if needed. A path that is
     /// not a regular file (a directory, a FIFO, a device) is an error, checked on the opened
@@ -94,7 +97,7 @@ impl History {
                 history.entries = loaded.entries.into();
                 let mut error = None;
                 if loaded.lines > capacity.saturating_mul(2) || loaded.truncated {
-                    match rewrite(&path, history.iter(), loaded.len, capacity) {
+                    match rewrite(&path, history.iter(), loaded.len, loaded.id, capacity) {
                         Ok(entries) => history.entries = entries.into(),
                         // Appending needs only the file, which was just read.
                         Err(rewrite_error) => error = Some(rewrite_error),
@@ -186,6 +189,30 @@ struct Loaded {
     len: u64,
     /// Whether the start of the file was not read (longer than the bound).
     truncated: bool,
+    /// Which file was read, to tell it from a file another instance renamed over it since.
+    id: Option<FileId>,
+}
+
+/// What identifies a file on its file system: device and inode on Unix.
+type FileId = (u64, u64);
+
+/// The identity of the file of `metadata`; `None` where the standard library gives none
+/// (Windows).
+#[cfg_attr(
+    unix,
+    expect(clippy::unnecessary_wraps, reason = "only Unix gives an identity")
+)]
+fn file_id(metadata: &fs::Metadata) -> Option<FileId> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((metadata.dev(), metadata.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        None
+    }
 }
 
 /// `path` itself, or the file it points to if it is a symbolic link (see
@@ -251,6 +278,7 @@ fn load(path: &Path, capacity: usize, max_bytes: u64) -> io::Result<Loaded> {
         lines,
         len: start + u64::try_from(bytes.len()).unwrap_or(u64::MAX),
         truncated: start > 0,
+        id: file_id(&metadata),
     })
 }
 
@@ -332,18 +360,19 @@ fn create_temporary(names: impl Iterator<Item = PathBuf>) -> io::Result<(PathBuf
     Err(last)
 }
 
-/// Replace the file with `entries` plus the lines appended after byte `loaded_len` by
-/// another instance (at most `capacity` entries in all), through a new temporary file in the
-/// same directory, so that a crash never leaves a truncated history. Return the entries
-/// written.
+/// Replace the file with `entries` plus the lines other instances wrote since the load that
+/// read `loaded_len` bytes of the file `loaded_id` (see [`read_after`]; at most `capacity`
+/// entries in all), through a new temporary file in the same directory, so that a crash
+/// never leaves a truncated history. Return the entries written.
 fn rewrite<'a>(
     path: &Path,
     entries: impl Iterator<Item = &'a str>,
     loaded_len: u64,
+    loaded_id: Option<FileId>,
     capacity: usize,
 ) -> io::Result<Vec<String>> {
     let names = (0..TEMPORARY_ATTEMPTS).map(|_| temporary_name(path));
-    rewrite_with(path, entries, loaded_len, capacity, names)
+    rewrite_with(path, entries, loaded_len, loaded_id, capacity, names)
 }
 
 /// [`rewrite`] with the temporary names to try.
@@ -351,12 +380,13 @@ fn rewrite_with<'a>(
     path: &Path,
     entries: impl Iterator<Item = &'a str>,
     loaded_len: u64,
+    loaded_id: Option<FileId>,
     capacity: usize,
     names: impl Iterator<Item = PathBuf>,
 ) -> io::Result<Vec<String>> {
     let (temporary, mut file) = create_temporary(names)?;
     let result = (|| {
-        let appended = read_after(path, loaded_len)?;
+        let appended = read_after(path, loaded_len, loaded_id)?;
         let (merged, _) = newest_entries(&appended, capacity, entries.map(str::to_owned).collect());
         let mut text = String::new();
         for entry in &merged {
@@ -375,14 +405,44 @@ fn rewrite_with<'a>(
     result
 }
 
-/// The bytes of the file after `offset` (at most [`MAX_LOAD_BYTES`]): what other instances
-/// appended since it was read. Empty if the file got shorter (rewritten meanwhile): reading
-/// from past its end gives nothing.
-fn read_after(path: &Path, offset: u64) -> io::Result<Vec<u8>> {
+/// The lines other instances wrote since a load read `offset` bytes of the file `id` (at
+/// most [`MAX_LOAD_BYTES`]): what they appended to it; or, if one of them rewrote it
+/// meanwhile, the lines of the new file. A rewrite renames a new file over the path: another
+/// identity, or, where files have none, mostly a shorter file. Reading from past the end of
+/// the same file gives nothing. See [`read_lines`]: never a cut line.
+fn read_after(path: &Path, offset: u64, id: Option<FileId>) -> io::Result<Vec<u8>> {
     let mut file = open_regular(OpenOptions::new().read(true), path)?;
+    let metadata = file.metadata()?;
+    let rewritten = match (id, file_id(&metadata)) {
+        (Some(loaded), Some(now)) => loaded != now,
+        _ => metadata.len() < offset,
+    };
+    let start = if rewritten {
+        metadata.len().saturating_sub(MAX_LOAD_BYTES)
+    } else {
+        offset
+    };
+    read_lines(&mut file, start)
+}
+
+/// The bytes of `file` from `start` (at most [`MAX_LOAD_BYTES`]), from the start of a line:
+/// when `start` is inside a line (the byte before it is not `\n`), the rest of that line is
+/// dropped, so that its end is never taken for an entry.
+fn read_lines(file: &mut File, start: u64) -> io::Result<Vec<u8>> {
+    // From the byte before `start`, which tells whether a line begins there.
+    let from = start.saturating_sub(1);
+    file.seek(SeekFrom::Start(from))?;
     let mut bytes = Vec::new();
-    file.seek(SeekFrom::Start(offset))?;
-    file.take(MAX_LOAD_BYTES).read_to_end(&mut bytes)?;
+    file.take(MAX_LOAD_BYTES + (start - from))
+        .read_to_end(&mut bytes)?;
+    if start > 0 {
+        // Up to the first `\n` included: the byte before `start` if a line begins there.
+        let line_start = bytes
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(bytes.len(), |end| end + 1);
+        bytes.drain(..line_start);
+    }
     Ok(bytes)
 }
 
@@ -576,13 +636,14 @@ mod tests {
         let _ = History::with_file(&path, 4);
         let free = dir.0.join("free");
         let names = [taken.clone(), free.clone()].into_iter();
-        let written = rewrite_with(&path, ["x", "y"].into_iter(), 0, 4, names).unwrap();
+        let written = rewrite_with(&path, ["x", "y"].into_iter(), 0, None, 4, names).unwrap();
         assert_eq!(written, ["x", "y", "a"]);
         assert_eq!(fs::read_to_string(&target).unwrap(), "keep\n");
         assert_eq!(fs::read_to_string(&path).unwrap(), "x\ny\na\n");
         assert!(!free.exists(), "the temporary file is renamed");
         // When every name is taken: an error, and nothing removed.
-        let error = rewrite_with(&path, ["z"].into_iter(), 0, 4, [taken.clone()].into_iter());
+        let taken_only = [taken.clone()].into_iter();
+        let error = rewrite_with(&path, ["z"].into_iter(), 0, None, 4, taken_only);
         assert_eq!(error.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert!(fs::symlink_metadata(&taken).is_ok());
     }
@@ -600,6 +661,7 @@ mod tests {
             &path,
             loaded.entries.iter().map(String::as_str),
             loaded.len,
+            loaded.id,
             4,
         )
         .unwrap();
@@ -676,9 +738,56 @@ mod tests {
         let dir = TempDir::new("history");
         let path = dir.0.join("history");
         fs::write(&path, "abc\n").unwrap();
-        assert_eq!(read_after(&path, 4).unwrap(), b"");
-        assert_eq!(read_after(&path, 100).unwrap(), b"");
-        assert_eq!(read_after(&path, 1).unwrap(), b"bc\n");
+        let id = file_id(&fs::metadata(&path).unwrap());
+        assert_eq!(read_after(&path, 4, id).unwrap(), b"");
+        // Past the end: the same file on Unix; elsewhere, a shorter file is taken for a new
+        // one, read whole.
+        let past_end: &[u8] = if cfg!(unix) { b"" } else { b"abc\n" };
+        assert_eq!(read_after(&path, 100, id).unwrap(), past_end);
+    }
+
+    #[test]
+    fn reading_from_inside_a_line_drops_its_end() {
+        let dir = TempDir::new("history");
+        let path = dir.0.join("history");
+        fs::write(&path, "abc\ndef\n").unwrap();
+        let id = file_id(&fs::metadata(&path).unwrap());
+        assert_eq!(read_after(&path, 0, id).unwrap(), b"abc\ndef\n");
+        assert_eq!(read_after(&path, 1, id).unwrap(), b"def\n");
+        assert_eq!(read_after(&path, 3, id).unwrap(), b"def\n");
+        assert_eq!(read_after(&path, 4, id).unwrap(), b"def\n");
+        assert_eq!(read_after(&path, 5, id).unwrap(), b"");
+    }
+
+    #[test]
+    fn a_file_rewritten_by_another_instance_gives_no_cut_line() {
+        let dir = TempDir::new("history");
+        let path = dir.0.join("history");
+        fs::write(&path, "a\nb\n".repeat(10)).unwrap();
+        let loaded = load(&path, 4, MAX_LOAD_BYTES).unwrap();
+        // Another instance renames a new file over the path, longer than what was loaded
+        // here: reading it from the length loaded would start inside its long line.
+        let long = "c".repeat(60);
+        let other = dir.0.join("other");
+        fs::write(&other, format!("x\n{long}\n")).unwrap();
+        fs::rename(&other, &path).unwrap();
+        let written = rewrite(
+            &path,
+            loaded.entries.iter().map(String::as_str),
+            loaded.len,
+            loaded.id,
+            4,
+        )
+        .unwrap();
+        assert!(
+            written
+                .iter()
+                .all(|entry| ["a", "b", "x", &long].contains(&entry.as_str())),
+            "a cut line was kept: {written:?}"
+        );
+        // Where files have an identity, the new file is recognized and kept whole.
+        #[cfg(unix)]
+        assert_eq!(written, ["a", "b", "x", long.as_str()]);
     }
 
     #[test]
@@ -688,7 +797,7 @@ mod tests {
         fs::write(&path, "a\n").unwrap();
         // A name in a missing directory: that error is returned, the next name is not tried.
         let names = [dir.0.join("missing/tmp"), dir.0.join("free")].into_iter();
-        let error = rewrite_with(&path, ["x"].into_iter(), 0, 4, names).unwrap_err();
+        let error = rewrite_with(&path, ["x"].into_iter(), 0, None, 4, names).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert!(!dir.0.join("free").exists());
         assert_eq!(fs::read_to_string(&path).unwrap(), "a\n");
