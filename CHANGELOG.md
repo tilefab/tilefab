@@ -44,6 +44,10 @@ break the API).
 
 ### Changed
 
+- `tilefab-input`: a paste, a value set with `set_value` and a hint are filtered only up to
+  the room left on the line (`max_len`, 4 KiB by default). The whole text used to be filtered
+  and copied first, then cut: a paste of hundreds of megabytes took as much memory again and
+  as much time to keep a few kilobytes.
 - `tilefab-core`: `Buffer::pos_of` panics with a clear message (`index … outside the buffer`)
   when the index is not that of a cell, as `index_of`, `get` and `get_mut` do for coordinates,
   and documents it. It used to divide by zero in a buffer without columns, and to return

@@ -367,18 +367,17 @@ impl LineEditor {
     /// maximum length. It never submits. During a search, the text is added to the query;
     /// with the menu open, the menu is closed first.
     pub fn paste(&mut self, text: &str) -> EditorEvent {
-        let text = buffer::sanitize(text);
         self.last = Last::Other;
         self.undo.close_group();
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Search(mut search) => {
                 let room = self.config.max_len.saturating_sub(search.query.len());
-                let text = buffer::truncate(&text, room);
+                let text = buffer::sanitize(text, room);
                 if text.is_empty() {
                     self.mode = Mode::Search(search);
                     return EditorEvent::Ignored;
                 }
-                search.query.push_str(text);
+                search.query.push_str(&text);
                 let from = search
                     .found
                     .as_ref()
@@ -389,12 +388,13 @@ impl LineEditor {
             Mode::Menu(menu) => {
                 self.close_menu(menu);
                 let _ = self.edit(Step::Single, |b| {
-                    b.insert(&text);
+                    b.insert(text);
                 });
                 EditorEvent::Changed
             }
+            // `insert` sanitizes only what fits in the line.
             Mode::Normal => self.edit(Step::Single, |b| {
-                b.insert(&text);
+                b.insert(text);
             }),
         }
     }
@@ -839,10 +839,9 @@ impl LineEditor {
         }
         let text = self.buffer.value();
         let hint = self.hinter.as_ref()?.hint(text, &self.history)?;
-        let hint = buffer::sanitize(&hint);
         let room = self.config.max_len.saturating_sub(text.len());
-        let hint = buffer::truncate(&hint, room);
-        (!hint.is_empty()).then(|| hint.to_string())
+        let hint = buffer::sanitize(&hint, room);
+        (!hint.is_empty()).then_some(hint)
     }
 
     /// Accept the hint (one undo step): all of it, or only up to the end of its first word.
