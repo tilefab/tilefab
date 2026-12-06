@@ -507,9 +507,20 @@ impl Buffer {
         (y - self.area.y) as usize * self.area.width as usize + (x - self.area.x) as usize
     }
 
-    /// Coordinates `(x, y)` of the cell at `index`.
+    /// Coordinates `(x, y)` of the cell at `index` in `content`: the inverse of
+    /// [`index_of`](Self::index_of).
+    ///
+    /// # Panics
+    ///
+    /// If `index` is outside the buffer (`index >= content.len()`), which is always the case
+    /// for a buffer with no cells (zero width or height).
     #[must_use]
     pub fn pos_of(&self, index: usize) -> (u16, u16) {
+        assert!(
+            index < self.content.len(),
+            "index {index} outside the buffer {:?}",
+            self.area
+        );
         let width = self.area.width as usize;
         (
             self.area.x + saturating_u16(index % width),
@@ -1123,6 +1134,18 @@ mod tests {
         let i = b.index_of(5, 4);
         assert_eq!(i, 7);
         assert_eq!(b.pos_of(i), (5, 4));
+    }
+
+    #[test]
+    #[should_panic(expected = "outside the buffer")]
+    fn pos_of_past_the_last_cell_panics() {
+        let _ = Buffer::empty(Rect::new(2, 3, 4, 2)).pos_of(8);
+    }
+
+    #[test]
+    #[should_panic(expected = "outside the buffer")]
+    fn pos_of_in_a_buffer_without_columns_panics() {
+        let _ = Buffer::empty(Rect::new(0, 0, 0, 5)).pos_of(0);
     }
 
     #[test]

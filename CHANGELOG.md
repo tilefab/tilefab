@@ -44,6 +44,10 @@ break the API).
 
 ### Changed
 
+- `tilefab-core`: `Buffer::pos_of` panics with a clear message (`index … outside the buffer`)
+  when the index is not that of a cell, as `index_of`, `get` and `get_mut` do for coordinates,
+  and documents it. It used to divide by zero in a buffer without columns, and to return
+  coordinates outside the buffer (or overflow) for an index past its last cell.
 - `tilefab-session`: output waiting for room on screen is kept once, as lines, and wrapped only
   when the terminal has room for it. It used to be kept twice, as lines and as wrapped rows,
   from the moment it was queued.
