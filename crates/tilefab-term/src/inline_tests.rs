@@ -1118,6 +1118,36 @@ fn insert_lines_wraps_long_lines_at_the_screen_width() {
 }
 
 #[test]
+fn rows_queued_before_a_narrowing_draw_are_wrapped_at_the_new_width() {
+    let mut rig = Rig::new(0, 1, ScrollMode::default());
+    rig.commit(&[], &["> "]);
+    // The terminal narrows to 20 columns; the next `draw` will apply it.
+    rig.sim.resize(20, H);
+    rig.term.backend_mut().set_fixed_size(Size::new(20, H));
+    rig.term.backend_mut().fail_cursor_queries();
+    assert_eq!(rig.term.wrap_width(), 20);
+    let long = "abcdefghij".repeat(5);
+    rig.term.insert_lines([long.as_str()]);
+    let mut rows: std::collections::VecDeque<_> = tilefab_core::wrap::wrap_lines(
+        [tilefab_core::Line::from(long.as_str())],
+        rig.term.wrap_width(),
+    )
+    .into();
+    assert_eq!(rig.term.insert_rows(&mut rows), 3);
+    rig.commit(&[], &["> "]);
+    let screen = rig.screen();
+    let text: Vec<&str> = screen.iter().map(|row| row.trim_end()).collect();
+    let pieces = [&long[..20], &long[20..40], &long[40..]];
+    let expected: Vec<&str> = pieces.iter().chain(&pieces).copied().collect();
+    let found: Vec<&str> = text
+        .iter()
+        .filter(|row| row.starts_with(['a', 'k', 'u']))
+        .copied()
+        .collect();
+    assert_eq!(found, expected, "screen: {text:?}");
+}
+
+#[test]
 fn insert_lines_keeps_the_newest_rows_of_a_huge_burst() {
     let mut rig = Rig::new(0, 1, ScrollMode::default());
     let lines: Vec<String> = (0..MAX_PENDING_LINES + 5)

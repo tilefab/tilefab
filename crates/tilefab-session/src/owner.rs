@@ -323,7 +323,7 @@ impl<S: Screen> Owner<S> {
             loop {
                 // Only the lines the terminal has room for are wrapped.
                 let room = terminal.pending_room();
-                entry.refill(room, terminal.area().width);
+                entry.refill(room, terminal.wrap_width());
                 if room == 0 || entry.rows.is_empty() {
                     break;
                 }
