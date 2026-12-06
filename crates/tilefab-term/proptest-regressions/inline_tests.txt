@@ -6,3 +6,5 @@
 # everyone who runs the test benefits from these saved cases.
 cc a2d83eff0193a9fc0401e4ca69dcb4ef0e47091abc445cb609a7e718a5440859 # shrinks to prefill = 0, ops = [Insert(2), Insert(3), Insert(3), Insert(1)]
 cc edc5db03ffb2bfdadbeef9498ccdac32477fc676a7655feb019d7334ebefeae4 # shrinks to mode = Screen, prefill = 0, ops = [Draw, Resize { width: 0, height: 0, reply: false }]
+cc 523443cfa6ab8286504459d6c7773829c2f4d5a20cb221b1c4daf0a305f5823b # shrinks to mode = Screen, prefill = 0, ops = [Resize { width: 7, height: 6, reply: false }, Draw, Resize { width: 0, height: 0, reply: false }, Resize { width: 7, height: 6, reply: false }, Draw, Insert(1), Draw]
+cc cdbb36aa347184eb9848092b75c76ae36be0a3cc61157b922580511254dd279f # shrinks to mode = Screen, prefill = 0, ops = [Resize { width: 0, height: 8, reply: false }, SetHeight(3), Draw, Resize { width: 0, height: 0, reply: false }, Resize { width: 0, height: 8, reply: false }, SetHeight(4), Draw, SetHeight(1), Draw]
