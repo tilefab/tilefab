@@ -173,6 +173,32 @@ fn a_long_line_without_a_line_break_is_cut_and_loses_nothing() {
 }
 
 #[test]
+fn output_is_wrapped_at_the_width_it_is_drawn_at() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    // Hold the owner thread, so that the line and the resize reach it in one batch.
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let (held, is_held) = std::sync::mpsc::channel();
+    session.shared().push(Item::Run(Box::new(move || {
+        held.send(()).unwrap();
+        wait.recv().unwrap();
+    })));
+    is_held.recv_timeout(Duration::from_secs(10)).unwrap();
+    let mut out = session.writer();
+    writeln!(out, "{}", "0123456789".repeat(16)).unwrap();
+    terminal.resize(Size::new(30, 24));
+    release.send(()).unwrap();
+    session.finish_blocking(None).unwrap();
+    // Wrapped at 30 columns, the width it is drawn at: not at 80, then cut to 30.
+    let widths: Vec<usize> = terminal
+        .all_lines()
+        .iter()
+        .filter(|line| !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()))
+        .map(String::len)
+        .collect();
+    assert_eq!(widths, [30, 30, 30, 30, 30, 10]);
+}
+
+#[test]
 fn the_owner_thread_never_waits_for_the_budget() {
     let (session, terminal) = open(SessionOptions::new("> ").output_budget(0));
     // Exhaust the budget: the session cannot draw while the first frame is being made.

@@ -214,8 +214,10 @@ appear once the viewport shrinks or the window grows.
 during a burst) keeps the rows in its own queue and hands them over with `insert_rows`, which
 takes at most `pending_room()` of them and leaves the others in the queue. A `draw` with room
 on screen writes all pending rows; when it had none, the rows wait in the queue, bounded as the
-application chooses (by making its producers wait, for instance). A row queued at a larger
-width is wrapped again, never cut.
+application chooses (by making its producers wait, for instance). Wrap the rows at
+`wrap_width()`: the width of the last frame, or the terminal's current width when the screen
+got narrower since (the next `draw` cuts every row to it). A row queued at a larger width is
+wrapped again, never cut.
 
 ```rust
 use std::collections::VecDeque;
@@ -226,7 +228,7 @@ use tilefab::{DefaultTerminal, Line, wrap};
 fn print_report(terminal: &mut DefaultTerminal, report: &[String]) -> io::Result<()> {
     let mut queue = VecDeque::from(wrap::wrap_lines(
         report.iter().map(|line| Line::from(line.as_str())),
-        terminal.area().width,
+        terminal.wrap_width(),
     ));
     while !queue.is_empty() {
         terminal.insert_rows(&mut queue);

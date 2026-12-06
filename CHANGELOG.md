@@ -29,6 +29,18 @@ break the API).
   the load are read again from the start of a line. If another instance rewrote the file
   meanwhile (recognized by its identity on Unix, by a shorter length elsewhere), its new file is
   read instead of from the old length. Before, a fragment of a line could become an entry.
+- `tilefab-term`, `tilefab-session`, `tilefab-demo`: output queued while the terminal gets
+  narrower is no longer cut. Rows were wrapped at the width of the last frame, and the next
+  frame, at the new width, cut their ends: a line of 160 columns queued during a resize from 80
+  to 30 columns kept 60 of them. `insert_lines` and `insert_rows` wrap at the new
+  `Terminal::wrap_width()`, the width of the last frame or the terminal's current width when it
+  is narrower, and so does the session's output. Applications that call `insert_rows` or
+  `insert_before` should wrap at `wrap_width()` instead of `area().width`.
+
+### Added
+
+- `tilefab-term`: `Terminal::wrap_width()`, the width to wrap text at before queuing it above
+  the viewport.
 
 ### Changed
 

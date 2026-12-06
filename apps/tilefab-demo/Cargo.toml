@@ -1,7 +1,7 @@
 [package]
 name = "tilefab-demo"
 description = "Demo CLI with a variable-height inline viewport, built on tilefab"
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

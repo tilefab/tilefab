@@ -427,10 +427,10 @@ fn queue_output<W: Write>(terminal: &mut Terminal<W>, app: &mut App) {
     if app.output.is_empty() {
         return;
     }
-    // The width `insert_before` gives its buffer (the screen width known at the last
-    // `draw`), not the current terminal width: after a resize they differ until the
-    // next `draw`, and wrapping at another width would truncate the lines.
-    let width = terminal.area().width;
+    // Not wider than the buffer of `insert_before` (the screen width known at the last
+    // `draw`), nor than the current terminal width (after a resize, the next `draw` cuts the
+    // rows to it): either would truncate the lines.
+    let width = terminal.wrap_width();
     // `drain` and a kept list of rows: both lists keep their capacity from one burst to the
     // next (only the lines themselves are new).
     wrap::wrap_lines_into(app.output.drain(..), width, &mut app.wrapped);

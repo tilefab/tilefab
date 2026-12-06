@@ -366,6 +366,25 @@ impl<W: Write> Terminal<W> {
         self.area
     }
 
+    /// The width to wrap text at before queuing it above the viewport
+    /// ([`insert_rows`](Self::insert_rows), [`insert_before`](Self::insert_before)): the
+    /// screen width known at the last `draw`, or the terminal's current width when it is
+    /// narrower, after a resize the next `draw` will apply. That `draw` cuts the queued rows
+    /// to the new width: rows wrapped at the width of the last frame would lose their end,
+    /// and rows wider than it do not fit the buffer of `insert_before`. 0 while the screen
+    /// has no columns.
+    ///
+    /// Asks the terminal for its size (the backend's [`size`](Backend::size)); if that
+    /// fails, or reports no columns, the width of the last `draw`.
+    #[must_use]
+    pub fn wrap_width(&self) -> u16 {
+        let known = self.screen.width;
+        match self.backend.size() {
+            Ok(size) if size.width > 0 => known.min(capped(size, self.viewport).width),
+            _ => known,
+        }
+    }
+
     /// What the terminal displays in the viewport (the last frame's result). Useful for
     /// testing rendering without a terminal.
     pub fn buffer(&self) -> &Buffer {
@@ -381,8 +400,9 @@ impl<W: Write> Terminal<W> {
         }
     }
 
-    /// Queue one text line for insertion above the inline viewport, wrapped at the screen
-    /// width: the simple way to print a log line. See [`Terminal::insert_lines`].
+    /// Queue one text line for insertion above the inline viewport, wrapped at
+    /// [`wrap_width`](Self::wrap_width): the simple way to print a log line. See
+    /// [`Terminal::insert_lines`].
     ///
     /// ```no_run
     /// # fn f(terminal: &mut tilefab_term::Terminal<std::io::Stdout>) {
@@ -394,8 +414,9 @@ impl<W: Write> Terminal<W> {
     }
 
     /// Queue text lines for insertion above the inline viewport. Each one (a `&str`, a
-    /// `String`, a [`Span`](tilefab_core::Span) or a styled [`Line`]) is wrapped at the screen
-    /// width known at the last `draw` (see [`wrap_lines`]), so that a long line is never cut.
+    /// `String`, a [`Span`](tilefab_core::Span) or a styled [`Line`]) is wrapped at
+    /// [`wrap_width`](Self::wrap_width) (see [`wrap_lines`]), so that a long line is never
+    /// cut, even when the screen got narrower since the last `draw`.
     /// Writes nothing: applied on the next `draw`, in the same frame as the height change.
     ///
     /// At most [`MAX_PENDING_LINES`] rows are pending at once: when there are more, the oldest
@@ -404,7 +425,7 @@ impl<W: Write> Terminal<W> {
     /// lines are dropped (each counted as one row). To lose nothing, queue the rows yourself
     /// and hand them over with [`insert_rows`](Self::insert_rows).
     pub fn insert_lines<'a, L: Into<Line<'a>>>(&mut self, lines: impl IntoIterator<Item = L>) {
-        let width = self.screen.width;
+        let width = self.wrap_width();
         if !matches!(self.viewport, Viewport::Inline(_)) {
             return;
         }
@@ -426,8 +447,10 @@ impl<W: Write> Terminal<W> {
 
     /// Queue lines for insertion above the inline viewport. `render` fills a buffer of
     /// `height` rows and screen width. Writes nothing: applied on the next `draw`.
-    /// The screen width is the one known at the last `draw`, i.e. `self.area().width`:
-    /// use that width (not the current backend size) to compute `height` for wrapped text.
+    /// The screen width is the one known at the last `draw`, i.e. `self.area().width`; to
+    /// compute `height` for wrapped text, wrap at [`wrap_width`](Self::wrap_width) instead,
+    /// which is narrower when the screen shrank since: the next `draw` cuts every row to the
+    /// new width.
     /// Lines are stored at that width: if the screen width changes before they are applied,
     /// they are truncated or padded to the new width.
     /// No effect in fullscreen mode, nor while that width is 0: keep the lines and insert them
@@ -537,10 +560,10 @@ impl<W: Write> Terminal<W> {
     /// [`pending_room`](Self::pending_room) of them, and return how many were moved. Never
     /// drops a row: those that do not fit stay in `rows`, for a later call (after a `draw`).
     ///
-    /// The rows should already be wrapped at `self.area().width` (see
-    /// [`wrap_lines_into`](tilefab_core::wrap::wrap_lines_into)): a row wider than the current
-    /// width, for instance queued before the screen got narrower, is wrapped again here, into
-    /// several rows, instead of being cut. Writes nothing: applied on the next `draw`.
+    /// The rows should already be wrapped at [`wrap_width`](Self::wrap_width) (see
+    /// [`wrap_lines_into`](tilefab_core::wrap::wrap_lines_into)): a row wider than it, for
+    /// instance queued before the screen got narrower, is wrapped again here, into several
+    /// rows, instead of being cut. Writes nothing: applied on the next `draw`.
     ///
     /// ```no_run
     /// use std::collections::VecDeque;
@@ -558,7 +581,7 @@ impl<W: Write> Terminal<W> {
     ///     lines: Vec<Line<'static>>,
     /// ) -> io::Result<()> {
     ///     let mut rows = Vec::new();
-    ///     wrap_lines_into(lines, terminal.area().width, &mut rows);
+    ///     wrap_lines_into(lines, terminal.wrap_width(), &mut rows);
     ///     queue.extend(rows);
     ///     while !queue.is_empty() {
     ///         terminal.insert_rows(queue);
@@ -575,7 +598,7 @@ impl<W: Write> Terminal<W> {
     /// ```
     pub fn insert_rows(&mut self, rows: &mut VecDeque<Line<'static>>) -> usize {
         let room = self.pending_room();
-        let width = self.screen.width;
+        let width = self.wrap_width();
         let mut batch = Vec::new();
         while batch.len() < room {
             let Some(row) = rows.pop_front() else {
