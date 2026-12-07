@@ -312,8 +312,9 @@ impl Completer for CommandCompleter {
 /// if set (empty: no history file), else, on Windows, `%LOCALAPPDATA%\tilefab\history`, and
 /// on the other systems `$XDG_STATE_HOME/tilefab/history`, else
 /// `$HOME/.local/state/tilefab/history`; `None` when none of them is available. A relative
-/// `LOCALAPPDATA` or `XDG_STATE_HOME` is ignored (the XDG specification requires an absolute
-/// path).
+/// `LOCALAPPDATA`, `XDG_STATE_HOME` or `HOME` is ignored (the XDG specification requires an
+/// absolute path): the file would follow the current directory, which changes from one run
+/// to the next and can be a shared repository.
 pub fn history_path(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     history_path_on(cfg!(windows), var)
 }
@@ -333,11 +334,11 @@ fn history_path_on(windows: bool, var: impl Fn(&str) -> Option<OsString>) -> Opt
     if let Some(state) = absolute("XDG_STATE_HOME") {
         return Some(state.join("tilefab").join("history"));
     }
-    var("HOME").filter(|home| !home.is_empty()).map(|home| {
+    absolute("HOME").map(|home| {
         // One component at a time: the separators are the system's.
         [".local", "state", "tilefab", "history"]
             .iter()
-            .fold(PathBuf::from(home), |path, part| path.join(part))
+            .fold(home, |path, part| path.join(part))
     })
 }
 
@@ -991,6 +992,16 @@ mod tests {
     const ABSOLUTE: &str = r"C:\state";
     #[cfg(not(windows))]
     const ABSOLUTE: &str = "/state";
+    /// An absolute home directory on this system.
+    #[cfg(windows)]
+    const HOME: &str = r"C:\home\u";
+    #[cfg(not(windows))]
+    const HOME: &str = "/home/u";
+
+    /// The history file under [`HOME`].
+    fn in_home() -> PathBuf {
+        PathBuf::from(HOME).join(".local/state/tilefab/history")
+    }
 
     /// A way to read environment variables that only knows `vars`.
     fn env<'a>(vars: &'a [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
@@ -1005,25 +1016,29 @@ mod tests {
     fn the_history_path_follows_tilefab_history_then_xdg_then_home() {
         let path = |vars| history_path_on(false, env(vars));
         assert_eq!(
-            path(&[("TILEFAB_HISTORY", "/tmp/h"), ("HOME", "/home/u")]),
+            path(&[("TILEFAB_HISTORY", "/tmp/h"), ("HOME", HOME)]),
             Some(PathBuf::from("/tmp/h"))
         );
         // An empty value disables the file.
-        assert_eq!(path(&[("TILEFAB_HISTORY", ""), ("HOME", "/home/u")]), None);
+        assert_eq!(path(&[("TILEFAB_HISTORY", ""), ("HOME", HOME)]), None);
         assert_eq!(
-            path(&[("XDG_STATE_HOME", ABSOLUTE), ("HOME", "/home/u")]),
+            path(&[("XDG_STATE_HOME", ABSOLUTE), ("HOME", HOME)]),
             Some(PathBuf::from(ABSOLUTE).join("tilefab").join("history"))
         );
         // A relative XDG_STATE_HOME is ignored.
         assert_eq!(
-            path(&[("XDG_STATE_HOME", "state"), ("HOME", "/home/u")]),
-            Some(PathBuf::from("/home/u/.local/state/tilefab/history"))
+            path(&[("XDG_STATE_HOME", "state"), ("HOME", HOME)]),
+            Some(in_home())
         );
         // LOCALAPPDATA is for Windows only.
         assert_eq!(
-            path(&[("LOCALAPPDATA", ABSOLUTE), ("HOME", "/home/u")]),
-            Some(PathBuf::from("/home/u/.local/state/tilefab/history"))
+            path(&[("LOCALAPPDATA", ABSOLUTE), ("HOME", HOME)]),
+            Some(in_home())
         );
+        // A relative or empty HOME is ignored: the file would follow the current directory.
+        assert_eq!(path(&[("HOME", "tmp")]), None);
+        assert_eq!(path(&[("HOME", "")]), None);
+        assert_eq!(path(&[("HOME", HOME)]), Some(in_home()));
         assert_eq!(path(&[]), None);
     }
 
@@ -1039,14 +1054,11 @@ mod tests {
             None
         );
         assert_eq!(
-            path(&[("LOCALAPPDATA", ABSOLUTE), ("HOME", "/home/u")]),
+            path(&[("LOCALAPPDATA", ABSOLUTE), ("HOME", HOME)]),
             Some(PathBuf::from(ABSOLUTE).join("tilefab").join("history"))
         );
         // Neither XDG_STATE_HOME nor HOME: they depend on the shell on Windows.
-        assert_eq!(
-            path(&[("XDG_STATE_HOME", ABSOLUTE), ("HOME", "/home/u")]),
-            None
-        );
+        assert_eq!(path(&[("XDG_STATE_HOME", ABSOLUTE), ("HOME", HOME)]), None);
         // A relative LOCALAPPDATA is ignored, an empty one too.
         assert_eq!(path(&[("LOCALAPPDATA", "local")]), None);
         assert_eq!(path(&[("LOCALAPPDATA", "")]), None);
