@@ -37,9 +37,12 @@ categories = ["command-line-interface"]
 # The workspace crates. With a version, so that each one can be published on its own: the
 # major and minor numbers only (`"0.1"` accepts any 0.1.x), so that the patch numbers raised
 # at each commit never change these lines. tools/bump_version.sh updates them when a crate
-# gets a new minor or major version.
+# gets a new minor or major version. Exception: when a crate starts using an API added in a
+# patch release of another, that crate's requirement names the first published version that
+# has it, so that a lockfile holding an older one is updated instead of failing to build.
 tilefab = { path = "crates/tilefab", version = "0.1" }
-tilefab-term = { path = "crates/tilefab-term", version = "0.1" }
+# `Terminal::wrap_width` (tilefab-session, and tilefab-demo through tilefab): since 0.1.5.
+tilefab-term = { path = "crates/tilefab-term", version = "0.1.5" }
 tilefab-core = { path = "crates/tilefab-core", version = "0.1" }
 tilefab-input = { path = "crates/tilefab-input", version = "0.1" }
 tilefab-widget = { path = "crates/tilefab-widget", version = "0.1" }
