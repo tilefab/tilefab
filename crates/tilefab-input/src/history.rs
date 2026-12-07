@@ -73,7 +73,10 @@ impl History {
     /// meanwhile is refused instead of blocking; on Unix, the files are opened without
     /// blocking and without following a symbolic link. On Unix, a new directory gets mode
     /// `0o700`, and the file is private to the user: created with mode `0o600`, and an
-    /// existing file readable by others is changed to `0o600`.
+    /// existing file readable by others is changed to `0o600`. On Windows, neither is done:
+    /// the file and its directory get the access rights of the directory they are created
+    /// in, so keep the history in a directory private to the user, such as one under
+    /// `%LOCALAPPDATA%`.
     ///
     /// A path that is a symbolic link is resolved once, here: the file it points to is the
     /// history (its mode is the one made private), and the rewrite replaces that file, so

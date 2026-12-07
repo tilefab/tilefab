@@ -1,0 +1,64 @@
+# Weekly line coverage (see CONTRIBUTING.md, "Coverage"): tools/coverage.sh, unit tests and
+# pty harness combined, so that a drop in coverage shows up without blocking any pull request.
+# The summary per file is shown on the page of the run; the HTML report is kept as an
+# artifact of the run.
+#
+# Pinned like ci.yml: actions by commit SHA, the toolchain by rust-toolchain.toml,
+# cargo-llvm-cov by version, the Python packages of the pty scripts by the hash of their wheel.
+name: Coverage
+
+on:
+  schedule:
+    # Mondays at 07:17 UTC, after fuzz.yml (not on the hour, when the scheduled runs of
+    # GitHub pile up).
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (rust-toolchain.toml) and llvm-tools
+        run: rustup toolchain install && rustup component add llvm-tools-preview && rustc --version
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install cargo-llvm-cov
+        run: cargo install --locked cargo-llvm-cov@0.9.1
+
+      # The Python of the runner, in a venv, as the pty job of ci.yml.
+      - name: Install the Python packages of the pty scripts
+        run: |
+          python3 --version
+          python3 -m venv tools/.venv
+          tools/.venv/bin/pip install --require-hashes --only-binary=:all: -r tools/requirements-pty.txt
+
+      - name: Measure the coverage
+        run: |
+          set -o pipefail
+          tools/coverage.sh --html | tee coverage.txt
+          {
+            echo '## Line coverage'
+            echo
+            echo '```'
+            sed -n '/^Filename/,$p' coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the HTML report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-html
+          path: target/llvm-cov/html/

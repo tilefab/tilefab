@@ -120,8 +120,10 @@ The same scenarios on the release build (no overflow checks, no `debug_assert!`;
 Coverage, unit tests and pty harness combined (`main.rs` and `headless.rs` only run in the real binary, so unit tests alone under-report them); requires `cargo-llvm-cov` (once: `rustup component add llvm-tools-preview && cargo install --locked cargo-llvm-cov`):
 
 ```sh
-tools/coverage.sh            # summary per file; --unit: unit tests only; --html: HTML report in target/llvm-cov/html
+tools/coverage.sh            # summary per file; --unit: unit tests only; --html: also an HTML report in target/llvm-cov/html
 ```
+
+The workflow `.github/workflows/coverage.yml` runs it every Monday (or by hand from the Actions tab), without blocking any pull request: the summary is shown on the page of the run, and the HTML report is kept as an artifact of the run.
 
 Mutation testing of the inline placement code (`cargo install --locked cargo-mutants` once): each mutant is a small change to the code that the tests must catch.
 

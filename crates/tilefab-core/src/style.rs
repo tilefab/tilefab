@@ -7,6 +7,10 @@
 use std::ops::{BitOr, BitOrAssign, Sub};
 
 /// A terminal color.
+///
+/// The set is closed: the 16 ANSI colors, the 256-color palette and RGB, which is every
+/// color a terminal takes. The enum is exhaustive on purpose, so that a `match` needs no
+/// wildcard arm; adding a variant would be a breaking change (a new minor version in `0.x`).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Color {
     /// Default terminal color (foreground or background).
