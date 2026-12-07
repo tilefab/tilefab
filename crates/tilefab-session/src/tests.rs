@@ -338,7 +338,13 @@ fn writes_during_the_close_wait_then_reach_stderr() {
             }
         }
     });
-    std::thread::sleep(Duration::from_millis(20));
+    // Close while the writer runs: once some of its lines are on screen.
+    wait_until("the first lines on screen", || {
+        terminal
+            .all_lines()
+            .iter()
+            .any(|line| line.starts_with("line "))
+    });
     session.finish_blocking(None).unwrap();
     let written = writer.join().unwrap();
     let on_screen: std::collections::HashSet<String> = terminal.all_lines().into_iter().collect();
@@ -766,20 +772,23 @@ fn a_background_task_updates_its_row_while_the_session_waits_for_input() {
 
 #[test]
 fn a_status_handle_outliving_its_session_queues_nothing() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     use crate::StatusRow;
     let (session, _terminal) = open(SessionOptions::new("> "));
     let shared = Arc::clone(session.shared());
     let status = session.status();
     let stop = Arc::new(AtomicBool::new(false));
+    let ticks = Arc::new(AtomicU64::new(0));
     let ticker = {
         let stop = Arc::clone(&stop);
+        let ticks = Arc::clone(&ticks);
         std::thread::spawn(move || {
             let mut i = 0_u64;
             while !stop.load(Ordering::SeqCst) {
                 status.set(vec![StatusRow::Line(Line::from(format!("tick {i}")))]);
                 i += 1;
+                ticks.store(i, Ordering::SeqCst);
             }
             status.clear();
             i
@@ -789,12 +798,16 @@ fn a_status_handle_outliving_its_session_queues_nothing() {
         !shared.lock().items.is_empty() || ticker.is_finished()
     });
     drop(session);
-    // The ticker keeps going after the session ended: nothing is queued any more.
-    std::thread::sleep(Duration::from_millis(50));
+    // The ticker keeps going after the session ended: nothing is queued any more, however
+    // many ticks it makes (counted, not timed, so that a slow machine cannot skip them).
+    let after_drop = ticks.load(Ordering::SeqCst);
+    wait_until("ticks after the end of the session", || {
+        ticks.load(Ordering::SeqCst) >= after_drop + 100
+    });
     assert!(shared.lock().items.is_empty());
     stop.store(true, Ordering::SeqCst);
-    let ticks = ticker.join().expect("the ticker panicked");
-    assert!(ticks > 0);
+    let made = ticker.join().expect("the ticker panicked");
+    assert!(made > after_drop);
     assert!(shared.lock().items.is_empty());
 }
 
@@ -869,9 +882,9 @@ fn hinter_none_turns_the_hints_off() {
     // Without a hinter: only what was typed.
     let (session, terminal) = open(options(None));
     type_text(&terminal, "sta");
+    // The hint is drawn in the same frame as the text it follows (`render` brings it up to
+    // date): a frame with the typed text alone shows there is none.
     wait_until("the typed text", || prompt_row(&terminal) == "> sta");
-    std::thread::sleep(Duration::from_millis(50));
-    assert_eq!(prompt_row(&terminal), "> sta");
     session.finish_blocking(None).unwrap();
     // A custom hinter.
     let (session, terminal) = open(options(Some(Box::new(Fixed))));
