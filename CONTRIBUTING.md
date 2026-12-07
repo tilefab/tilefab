@@ -126,7 +126,7 @@ tools/coverage.sh            # summary per file; --unit: unit tests only; --html
 Mutation testing of the inline placement code (`cargo install --locked cargo-mutants` once): each mutant is a small change to the code that the tests must catch.
 
 ```sh
-cargo mutants -p tilefab-term -f crates/tilefab-term/src/terminal.rs -f crates/tilefab-term/src/viewport.rs -j 3   # report in mutants.out/
+cargo mutants -p tilefab-term -f "crates/tilefab-term/src/terminal/*.rs" -f crates/tilefab-term/src/viewport.rs -j 3   # report in mutants.out/
 cargo mutants -p tilefab-widget -j 4   # the line widget
 cargo mutants -p tilefab-input -j 4    # the line editor and its history
 ```
