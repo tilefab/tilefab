@@ -65,7 +65,13 @@ jiff = "1.0.3"
 # Unix flags of the history file (`O_NONBLOCK`, `O_NOFOLLOW`): only constants are used, no
 # `unsafe`. Already in the dependency graph through crossterm.
 libc = "0.2.191"
-# Counting allocator for the allocation example and test (keeps `unsafe` out of this project).
+# Counting allocator for the allocation example and tests (keeps `unsafe` out of this
+# project); a dev-dependency only, never built for the users of the published crates. Its
+# last release (0.1.10) dates from March 2022: reviewed in December 2026 and kept, since it is
+# a small `GlobalAlloc` wrapper over a stable API, with no RustSec advisory (`cargo deny`,
+# which fails on an unmaintained one, checks it on every pull request and weekly). Its stats
+# snapshot is not atomic (upstream issue #5): each allocation test binary holds a single
+# test, on one thread. Replace it if an advisory is published or a Rust release breaks it.
 stats_alloc = "0.1.10"
 tokio = "1.54.1"
 # Without the default `attributes` feature: `#[instrument]` is not used, and its
