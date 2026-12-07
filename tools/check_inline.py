@@ -97,7 +97,7 @@ def run(rows: int, cols: int, prefill: int) -> list[str]:
     cycle = [f"{n} started" for n in (1, 2, 3, 4)] + [f"{n} finished" for n in (4, 3, 2, 1)]
     expected_starts = (cycle * (len(starts) // len(cycle) + 1))[: len(starts)]
     # Terminal as short as the viewport (rows <= 5): no room for logs; they are
-    # ignored during these periods (limitation documented in terminal.rs). In this case,
+    # ignored during these periods (limitation documented in terminal/mod.rs). In this case,
     # check only for crashes, ghost lines, and clean exit.
     short = rows <= 5
     if not short and (starts != expected_starts or len(starts) < 8):
