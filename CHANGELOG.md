@@ -25,6 +25,10 @@ break the API).
 
 ### Fixed
 
+- `tilefab-demo`: a relative `HOME` no longer puts the history file under the current
+  directory (`HOME=tmp` gave `./tmp/.local/state/tilefab/history`, a different file from one
+  directory to the next): like `XDG_STATE_HOME` and `LOCALAPPDATA`, it is used only when it
+  is an absolute path, and the demo runs without a history file otherwise.
 - `tilefab-input`: when the history file is compacted, the lines another instance wrote since
   the load are read again from the start of a line. If another instance rewrote the file
   meanwhile (recognized by its identity on Unix, by a shorter length elsewhere), its new file is
