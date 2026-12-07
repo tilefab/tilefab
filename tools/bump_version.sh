@@ -114,11 +114,12 @@ bump_crate() {
          { print }' "$manifest" >"$manifest.tmp"
     mv "$manifest.tmp" "$manifest"
 
-    # The requirements on this crate (`"X.Y"`), and the documentation snippets of the façade.
+    # The requirements on this crate (`"X.Y"`, or `"X.Y.Z"` when a crate needs an API added in
+    # a patch release), and the documentation snippets of the façade.
     local old_req="${current%.*}" new_req="${new%.*}"
     if [[ "$old_req" != "$new_req" ]]; then
         local escaped="${old_req//./\\.}"
-        sed -E -i.bak "s/^($crate = \{ path = \"[^\"]+\", version = )\"$escaped\"/\1\"$new_req\"/" Cargo.toml
+        sed -E -i.bak "s/^($crate = \{ path = \"[^\"]+\", version = )\"$escaped(\.[0-9]+)?\"/\1\"$new_req\"/" Cargo.toml
         rm Cargo.toml.bak
         if [[ "$crate" == "tilefab" ]]; then
             local pattern="tilefab = (\{ *version = )?\"$escaped\"" files file

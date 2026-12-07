@@ -9,6 +9,12 @@ break the API).
 
 ## [Unreleased]
 
+## [tilefab 0.1.3] - 2026-12-07
+
+`tilefab-core` 0.1.4, `tilefab-term` 0.1.5, `tilefab-input` 0.1.4, `tilefab-session` 0.1.6,
+`tilefab` 0.1.3 and `tilefab-demo` 0.1.3. `tilefab-widget` and `tilefab-quickstart` are
+unchanged (0.1.1).
+
 ### Security
 
 - `tilefab-core`: `Text::from_ansi` and `Line::from_ansi` ignore SGR `8` (*hidden*,
@@ -56,6 +62,8 @@ break the API).
   when the index is not that of a cell, as `index_of`, `get` and `get_mut` do for coordinates,
   and documents it. It used to divide by zero in a buffer without columns, and to return
   coordinates outside the buffer (or overflow) for an index past its last cell.
+- `tilefab-session` and `tilefab` require `tilefab-term` 0.1.5 at least (for
+  `Terminal::wrap_width`): a lockfile holding an older `tilefab-term` is updated with them.
 - `tilefab-session`: output waiting for room on screen is kept once, as lines, and wrapped only
   when the terminal has room for it. It used to be kept twice, as lines and as wrapped rows,
   from the moment it was queued.
@@ -143,7 +151,8 @@ history.
 - `tilefab-quickstart`: the program of the quickstart, `cargo install tilefab-quickstart`: a
   progress bar at the bottom of the terminal, log lines above it.
 
-[Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.1...HEAD
+[Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.3...HEAD
+[tilefab 0.1.3]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.1...tilefab-v0.1.3
 [tilefab-term 0.1.2]: https://github.com/tilefab/tilefab/compare/tilefab-term-v0.1.1...tilefab-term-v0.1.2
 [0.1.1]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.0...tilefab-v0.1.1
 [0.1.0]: https://github.com/tilefab/tilefab/releases/tag/tilefab-v0.1.0

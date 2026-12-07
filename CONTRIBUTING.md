@@ -185,7 +185,10 @@ Commit with `git add` then `git commit`, or `git commit -a`: a commit of given p
 lock entries, and, since the major or minor number changes, its requirement in
 `[workspace.dependencies]` (`"0.1"`, major and minor only, so that patch numbers never change
 it) and, for `tilefab`, the `tilefab = "X.Y"` snippets of the documentation. It commits
-nothing; the hook then keeps that version. `cargo semver-checks` (in `tools/ci.sh`) compares
+nothing; the hook then keeps that version. One exception to `"X.Y"`: when a crate starts
+using an API added in a patch release of another, raise that requirement by hand to the first
+published version that has it (`"0.1.5"`), so that a lockfile holding an older one is updated
+instead of failing to build. `cargo semver-checks` (in `tools/ci.sh`) compares
 each library crate with its last version published on crates.io, and fails when its version
 did not go up enough; a crate never published is not checked.
 
