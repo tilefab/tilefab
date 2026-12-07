@@ -21,11 +21,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 unit_only=false
-report_args=(--summary-only)
+html=false
 for arg in "$@"; do
     case "$arg" in
         --unit) unit_only=true ;;
-        --html) report_args=(--html) ;;
+        --html) html=true ;;
         *)
             echo "error: unknown argument: $arg" >&2
             exit 2
@@ -56,4 +56,8 @@ if ! $unit_only; then
 fi
 
 echo "==> report"
-cargo llvm-cov report "${report_args[@]}"
+cargo llvm-cov report --summary-only
+if $html; then
+    cargo llvm-cov report --html
+    echo "HTML report: target/llvm-cov/html/index.html"
+fi

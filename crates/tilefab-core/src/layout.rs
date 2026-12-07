@@ -255,6 +255,8 @@ pub enum Constraint {
 }
 
 /// Split axis.
+///
+/// Exhaustive on purpose (a plane has two axes): adding a variant would be a breaking change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {
     /// Elements side by side, left to right: split the width.

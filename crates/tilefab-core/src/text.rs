@@ -23,6 +23,9 @@ use super::layout::Rect;
 use super::style::{Color, Modifier, Style};
 
 /// Horizontal alignment of a line within its area.
+///
+/// Exhaustive on purpose, so that a `match` needs no wildcard arm: adding a variant (justified
+/// text, for instance) would be a breaking change.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Alignment {
     /// Left-aligned.

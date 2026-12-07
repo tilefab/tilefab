@@ -40,10 +40,14 @@ elsewhere (logs, command output, user input). In scope, for example:
   hides from view while it is still copied with a selection (it ignores SGR `8`,
   *concealed*, for that reason);
 - the history file of the line editor: read or written through a path an attacker controls,
-  or left readable by other users. It is meant to be private (mode `0o600`, directory
+  or left readable by other users. On Unix it is meant to be private (mode `0o600`, directory
   `0o700`); a symbolic link given as its path is resolved once, when the history is loaded,
   and after that the file is opened without following links, refused unless it is a regular
-  file, and rewritten through a new temporary file;
+  file, and rewritten through a new temporary file. On Windows, tilefab sets no access rights
+  and opens the file without that protection against links: the file and its directory get
+  the rights of the directory they are created in. Under `%LOCALAPPDATA%` (where
+  `tilefab-demo` puts it) they are private to the user by default; an application that puts
+  the history elsewhere chooses those rights;
 - a crash, a hang or unbounded memory use caused by input an application cannot reasonably
   check (text, key and paste sequences, terminal replies);
 - a terminal left in raw mode or in the alternate screen after an error or a panic.
