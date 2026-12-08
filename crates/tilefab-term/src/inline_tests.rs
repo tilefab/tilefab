@@ -1284,3 +1284,75 @@ fn resizes_back_and_forth_learned_late_keep_every_line() {
         resize_learned_late(mode, &[H + 4, H - 3, H + 2, H]);
     }
 }
+
+// --- a cursor reply that does not match the screen ----------------------------------------
+
+/// A block of lines ending with a table border, inserted in one commit above a one-row
+/// prompt at the bottom of the screen, then the resizes of `steps` (width, height). After
+/// each one, the cursor query gets a reply `rows_above` rows above the real cursor (a reply
+/// raced by the reflow or by a later resize), or fails when `rows_above` is `None`. The
+/// viewport must never land on the border: `ESC[J` from a row too high used to erase the last
+/// line inserted, and the prompt took its place.
+fn resize_with_a_wrong_reply(mode: ScrollMode, steps: &[(u16, u16)], rows_above: Option<u16>) {
+    let mut rig = Rig::new(12, 1, mode);
+    rig.commit(&[], &["> "]);
+    let block = ["| 1 | a", "| 2 | b", "| 3 | c", "|---|---"];
+    rig.commit(&block, &["> "]);
+    for &(width, height) in steps {
+        rig.sim.resize_with(width, height, Growth::PullScrollback);
+        let (x, y) = rig.sim.cursor;
+        let backend = rig.term.backend_mut();
+        backend.set_fixed_size(Size::new(width, height));
+        match rows_above {
+            Some(rows) => backend.set_fixed_cursor(Position::new(x, y.saturating_sub(rows))),
+            None => backend.fail_cursor_queries(),
+        }
+        // Twice: a reply below the screen puts the resize off to the next draw.
+        rig.commit(&[], &["> l"]);
+        rig.commit(&[], &["> li"]);
+    }
+
+    let all = rig.sim.all_lines();
+    let kept: Vec<&str> = all
+        .iter()
+        .map(String::as_str)
+        .filter(|line| line.starts_with('|'))
+        .collect();
+    assert_eq!(
+        kept, block,
+        "{mode:?}, steps {steps:?}, reply {rows_above:?}: {all:#?}"
+    );
+    assert!(
+        all.last().is_some_and(|line| line.starts_with("> li")),
+        "{mode:?}, steps {steps:?}, reply {rows_above:?}: {all:#?}"
+    );
+}
+
+/// Resizes where `lowest_top` sets no floor (the screen does not grow), and a shrink undone
+/// over two draws.
+const RESIZES_WITHOUT_GROWTH: [&[(u16, u16)]; 6] = [
+    &[(W - 6, H)],
+    &[(W + 6, H)],
+    &[(W, H - 1)],
+    &[(W + 6, H - 2)],
+    &[(W, H - 3), (W, H)],
+    &[(W - 6, H), (W, H)],
+];
+
+#[test]
+fn a_cursor_reply_one_row_too_high_erases_no_line() {
+    for mode in [ScrollMode::Screen, ScrollMode::Fallback] {
+        for steps in RESIZES_WITHOUT_GROWTH {
+            resize_with_a_wrong_reply(mode, steps, Some(1));
+        }
+    }
+}
+
+#[test]
+fn a_failed_cursor_query_after_a_resize_erases_no_line() {
+    for mode in [ScrollMode::Screen, ScrollMode::Fallback] {
+        for steps in RESIZES_WITHOUT_GROWTH {
+            resize_with_a_wrong_reply(mode, steps, None);
+        }
+    }
+}
