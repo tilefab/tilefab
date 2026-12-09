@@ -9,6 +9,11 @@ break the API).
 
 ## [Unreleased]
 
+## [tilefab 0.1.4] - 2026-12-09
+
+`tilefab-input` 0.1.5, `tilefab-session` 0.1.7 and `tilefab` 0.1.4. The other crates are
+unchanged.
+
 ### Added
 
 - `tilefab-session`: styled lines are printed as they are, without an ANSI round trip.
@@ -178,7 +183,8 @@ history.
 - `tilefab-quickstart`: the program of the quickstart, `cargo install tilefab-quickstart`: a
   progress bar at the bottom of the terminal, log lines above it.
 
-[Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.3...HEAD
+[Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.4...HEAD
+[tilefab 0.1.4]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.3...tilefab-v0.1.4
 [tilefab 0.1.3]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.1...tilefab-v0.1.3
 [tilefab-term 0.1.2]: https://github.com/tilefab/tilefab/compare/tilefab-term-v0.1.1...tilefab-term-v0.1.2
 [0.1.1]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.0...tilefab-v0.1.1
