@@ -9,6 +9,38 @@ break the API).
 
 ## [Unreleased]
 
+## [tilefab 0.1.4] - 2026-12-09
+
+`tilefab-input` 0.1.5, `tilefab-session` 0.1.7 and `tilefab` 0.1.4. The other crates are
+unchanged.
+
+### Added
+
+- `tilefab-session`: styled lines are printed as they are, without an ANSI round trip.
+  `SessionWriter::write_lines`, `SessionStatus::print_lines_and_set` and
+  `Session::print_lines_and_set_status` take `Line<'static>` values: each one is exactly one
+  line (a `\n` inside a span does not start a new one), in order with every other writer, in
+  the same output budget (the bytes of its text plus one; styles count nothing). A partial line
+  of the writer is printed first.
+- `tilefab-session`: `SessionControl`, a cloneable handle (`Session::control`) that controls
+  the prompt line from any thread or task: `set_prompt`, `set_completer`, `set_hinter`,
+  `add_history`, `clear_screen` and `is_open`. Its changes are queued in order with the keys
+  and the output, and never wait; from the start of `finish`, they do nothing.
+  `Session::set_completer` and `Session::set_hinter` are shortcuts. Re-exported by `tilefab`.
+- `tilefab-input`: `LineEditor::set_completer` and `LineEditor::set_hinter` replace the
+  completer and the hinter of an editor in use. An open completion menu keeps its candidates;
+  the hint is computed again.
+- `tilefab-session`: `SessionWriter::try_write` and `SessionWriter::try_write_lines` return an
+  `io::ErrorKind::WouldBlock` error, and write nothing, where `write` would wait for the
+  terminal: a producer that must never be slowed down by its view decides what to drop.
+
+### Fixed
+
+- `tilefab-session`: the writes after the close (stderr) leave out the characters tilefab
+  never shows (`is_forbidden`), as the screen does, whatever the path they came by.
+- `tilefab-input`: `LineEditor::with_hinter` invalidates the hint computed for the current
+  line, as `without_hinter` does.
+
 ## [tilefab 0.1.3] - 2026-12-07
 
 `tilefab-core` 0.1.4, `tilefab-term` 0.1.5, `tilefab-input` 0.1.4, `tilefab-session` 0.1.6,
@@ -151,7 +183,8 @@ history.
 - `tilefab-quickstart`: the program of the quickstart, `cargo install tilefab-quickstart`: a
   progress bar at the bottom of the terminal, log lines above it.
 
-[Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.3...HEAD
+[Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.4...HEAD
+[tilefab 0.1.4]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.3...tilefab-v0.1.4
 [tilefab 0.1.3]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.1...tilefab-v0.1.3
 [tilefab-term 0.1.2]: https://github.com/tilefab/tilefab/compare/tilefab-term-v0.1.1...tilefab-term-v0.1.2
 [0.1.1]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.0...tilefab-v0.1.1

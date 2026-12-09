@@ -22,7 +22,8 @@ use crate::shared::{Item, Shared};
 use crate::status::StatusRow;
 
 /// The receiving end of [`SessionWriter::capture`](crate::SessionWriter::capture): each line
-/// the writer (and its clones) queued, converted with [`Line::from_ansi`].
+/// the writer (and its clones) queued, converted with [`Line::from_ansi`], or unchanged when
+/// it was given styled ([`write_lines`](crate::SessionWriter::write_lines)).
 ///
 /// As an iterator, it waits for the next line, and ends once every writer is dropped.
 #[derive(Debug)]
@@ -68,7 +69,8 @@ impl CapturedStatus {
 }
 
 /// One update captured by [`CapturedStatus`]: the printed lines (converted with
-/// [`Line::from_ansi`]; none for [`set`](crate::SessionStatus::set) and
+/// [`Line::from_ansi`], or unchanged when given styled; none for
+/// [`set`](crate::SessionStatus::set) and
 /// [`clear`](crate::SessionStatus::clear)) and the new rows.
 #[non_exhaustive]
 #[derive(Debug, Clone)]

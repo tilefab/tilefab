@@ -4,11 +4,12 @@ use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::sync::Arc;
 
+use tilefab_core::is_forbidden;
 use tilefab_core::layout::Size;
 use tilefab_core::style::{Color, Modifier, Style};
 use tilefab_core::text::Line;
 
-use crate::shared::Shared;
+use crate::shared::{Lines, Shared, line_bytes};
 
 /// Cloneable handle printing above the prompt of a [`Session`](crate::Session):
 /// `Clone + Send + Sync + 'static`, an [`io::Write`] for `writeln!`, a logger or any task.
@@ -30,6 +31,9 @@ use crate::shared::Shared;
 /// 3. **Filtered.** Each line is decoded as UTF-8 (invalid bytes become `U+FFFD`) and
 ///    converted with [`Line::from_ansi`]: SGR colors are kept, every other control character
 ///    or escape sequence is removed. A line wider than the screen is wrapped, never cut.
+///    Lines already styled are printed with [`write_lines`](Self::write_lines), which decodes
+///    nothing: this filter applies to bytes only, and the characters tilefab never shows
+///    ([`tilefab_core::is_forbidden`]) are refused on every path to the screen.
 /// 4. **Backpressure, never loss.** When more than
 ///    [`output_budget`](crate::SessionOptions::output_budget) bytes are waiting to be drawn,
 ///    a `write` waits for the terminal to catch up, on every thread but the session's own
@@ -38,7 +42,10 @@ use crate::shared::Shared;
 ///    budget plus one part waiting (the part let in while the total was still below it),
 ///    whatever they write: twice the budget, or the budget plus 64 KiB for a smaller one.
 ///    Nothing is dropped while the session is open. This only happens under a
-///    sustained flood of output, but it can then stall a tokio worker briefly. After a
+///    sustained flood of output, but it can then stall a tokio worker briefly: a producer
+///    that must never be slowed down by its view uses [`try_write`](Self::try_write) and
+///    [`try_write_lines`](Self::try_write_lines) instead, which return an
+///    [`io::ErrorKind::WouldBlock`] error rather than wait, and decides what to drop. After a
 ///    failure (a terminal write error, a keyboard read error, a panic), the output not yet
 ///    drawn, then the `finish` message, go to the after-close destination (rule 5), in order;
 ///    rows of the frame that failed may then appear twice, never be lost.
@@ -65,8 +72,8 @@ impl SessionWriter {
     }
 
     /// A writer that is not connected to a terminal, and the receiving end that yields each
-    /// line it queues, already converted with [`Line::from_ansi`]. For tests of code that
-    /// prints through a `SessionWriter`.
+    /// line it queues, already converted with [`Line::from_ansi`] (styled lines are yielded
+    /// unchanged). For tests of code that prints through a `SessionWriter`.
     ///
     /// ```
     /// use std::io::Write;
@@ -120,6 +127,149 @@ impl SessionWriter {
     pub fn terminal_size(&self) -> Size {
         self.shared.size()
     }
+
+    /// Queue `lines` as complete lines, already styled: nothing is decoded.
+    ///
+    /// Each item is exactly one line, wrapped at the screen width like any other output, never
+    /// split: a `\n` (or a `U+2028`, `U+2029`) inside a span does not start a new line. Nothing
+    /// in the spans is interpreted: the characters tilefab never shows
+    /// ([`tilefab_core::is_forbidden`]: controls, ESC included, and the unsafe format
+    /// characters) are left out, on the screen and after the close.
+    ///
+    /// The rules of the writer apply otherwise: the lines of one call are queued together, in
+    /// order with every other writer, status update and prompt change (in parts of at most
+    /// [`output_budget`](crate::SessionOptions::output_budget) bytes, rule 1); a line counts
+    /// in the budget for the bytes of its text plus one, its styles for nothing; the call
+    /// waits like a `write` (rule 4); during and after the close, rule 5. If this writer holds
+    /// a partial line, it is queued first as a complete line, as [`flush`](Write::flush)
+    /// does: the order of the calls is the order on screen.
+    ///
+    /// ```
+    /// # #[cfg(feature = "testing")]
+    /// # fn main() -> std::io::Result<()> {
+    /// use std::io::Write;
+    ///
+    /// use tilefab_core::style::{Color, Style};
+    /// use tilefab_core::text::{Line, Span};
+    /// use tilefab_session::SessionWriter;
+    ///
+    /// let (mut writer, mut lines) = SessionWriter::capture();
+    /// write!(writer, "abc").unwrap();
+    /// let done = Line::from(vec![
+    ///     Span::styled("done", Style::new().fg(Color::Green)),
+    ///     Span::raw(": 3 files"),
+    /// ]);
+    /// writer.write_lines([done.clone()]).unwrap();
+    /// assert_eq!(lines.try_next().unwrap().spans[0].content, "abc");
+    /// assert_eq!(lines.try_next().unwrap(), done);
+    /// # Ok(())
+    /// # }
+    /// # #[cfg(not(feature = "testing"))]
+    /// # fn main() {}
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The errors of a `write` after the session closed (rule 5).
+    pub fn write_lines<I>(&mut self, lines: I) -> io::Result<()>
+    where
+        I: IntoIterator<Item = Line<'static>>,
+    {
+        self.flush()?;
+        let mut batch = Batch::new(self.part_limit());
+        for line in lines {
+            batch.push(line, &self.shared)?;
+        }
+        batch.submit(&self.shared)
+    }
+
+    /// [`write`](Write::write), without waiting: when the write would have to wait (more
+    /// than [`output_budget`](crate::SessionOptions::output_budget) bytes waiting to be drawn,
+    /// or the session closing), an [`io::ErrorKind::WouldBlock`] error, and nothing written.
+    ///
+    /// Its rules:
+    ///
+    /// 1. **All or nothing.** When refused, the writer is left exactly as before the call: its
+    ///    partial line is unchanged and none of `buf` is consumed.
+    /// 2. **One item, no parts.** When accepted, all the complete lines of the call are queued
+    ///    together, in one piece: a single call can exceed the budget by its own size, which
+    ///    the caller controls. A line longer than 64 KiB is still cut (rule 1).
+    /// 3. **The same test as `write`.** Refused when more than the budget is waiting at the
+    ///    time of the call, which is when `write` would wait; on the session's own thread,
+    ///    never refused.
+    /// 4. **After the close**, the same as `write`: nothing is left to wait for (rule 5).
+    ///
+    /// `write` is unchanged: not waiting is a choice made at each call, never a mode of the
+    /// writer.
+    ///
+    /// ```
+    /// # #[cfg(feature = "testing")]
+    /// # fn main() -> std::io::Result<()> {
+    /// use std::io;
+    ///
+    /// use tilefab_session::SessionWriter;
+    ///
+    /// let (mut writer, mut lines) = SessionWriter::capture();
+    /// let mut dropped = 0;
+    /// match writer.try_write(b"event 1\n") {
+    ///     Ok(_) => {}
+    ///     Err(error) if error.kind() == io::ErrorKind::WouldBlock => dropped += 1,
+    ///     Err(error) => return Err(error),
+    /// }
+    /// assert_eq!(lines.try_next().unwrap().spans[0].content, "event 1");
+    /// assert_eq!(dropped, 0);
+    /// # Ok(())
+    /// # }
+    /// # #[cfg(not(feature = "testing"))]
+    /// # fn main() {}
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::WouldBlock`] as above; after the close, the errors of `write`.
+    pub fn try_write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let mut partial = self.partial.clone();
+        let mut lines = Vec::new();
+        split_lines(&mut partial, buf, |line| {
+            lines.push(line);
+            Ok(())
+        })?;
+        if !lines.is_empty() {
+            self.shared.try_submit(Lines::Ansi(lines))?;
+        }
+        self.partial = partial;
+        Ok(buf.len())
+    }
+
+    /// [`write_lines`](Self::write_lines), without waiting: an [`io::ErrorKind::WouldBlock`]
+    /// error instead, and the lines dropped. The rules of [`try_write`](Self::try_write)
+    /// apply: when refused, a partial line of this writer is not queued either (it stays the
+    /// partial line); when accepted, the partial line and `lines` are queued as one piece.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`try_write`](Self::try_write).
+    pub fn try_write_lines<I>(&mut self, lines: I) -> io::Result<()>
+    where
+        I: IntoIterator<Item = Line<'static>>,
+    {
+        let mut all = Vec::new();
+        if !self.partial.is_empty() {
+            all.push(Line::from_ansi(&decode(&self.partial)));
+        }
+        all.extend(lines);
+        if all.is_empty() {
+            return Ok(());
+        }
+        self.shared.try_submit(Lines::Styled(all))?;
+        self.partial.clear();
+        Ok(())
+    }
+
+    /// Most bytes of one part of a call (rule 1).
+    fn part_limit(&self) -> usize {
+        self.shared.budget.max(MAX_LINE_BYTES)
+    }
 }
 
 impl Clone for SessionWriter {
@@ -139,29 +289,9 @@ impl std::fmt::Debug for SessionWriter {
 
 impl Write for SessionWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut batch = Batch::new(self.shared.budget.max(MAX_LINE_BYTES));
-        let mut rest = buf;
-        while !rest.is_empty() {
-            if self.partial.len() >= MAX_LINE_BYTES {
-                // No `\n` in sight: the partial line is a complete one (rule 1).
-                let line = self.cut_partial();
-                batch.push(line, &self.shared)?;
-                continue;
-            }
-            // A `\n` right after `room` more bytes still ends a line of the maximum length.
-            let room = MAX_LINE_BYTES - self.partial.len();
-            let reach = rest.len().min(room + 1);
-            if let Some(end) = rest[..reach].iter().position(|&byte| byte == b'\n') {
-                self.partial.extend_from_slice(&rest[..end]);
-                let line = decode(&std::mem::take(&mut self.partial));
-                batch.push(line, &self.shared)?;
-                rest = &rest[end + 1..];
-            } else {
-                let taken = rest.len().min(room);
-                self.partial.extend_from_slice(&rest[..taken]);
-                rest = &rest[taken..];
-            }
-        }
+        let mut batch = Batch::new(self.part_limit());
+        let shared = &self.shared;
+        split_lines(&mut self.partial, buf, |line| batch.push(line, shared))?;
         batch.submit(&self.shared)?;
         Ok(buf.len())
     }
@@ -178,7 +308,7 @@ impl Write for SessionWriter {
             return Ok(());
         }
         let line = decode(&std::mem::take(&mut self.partial));
-        self.shared.submit(vec![line])
+        self.shared.submit(Lines::Ansi(vec![line]))
     }
 }
 
@@ -189,13 +319,41 @@ impl Drop for SessionWriter {
     }
 }
 
-impl SessionWriter {
-    /// Split the partial line, [`MAX_LINE_BYTES`] long, at [`cut_point`]: return the
-    /// complete line before the cut, keep the rest as the partial line.
-    fn cut_partial(&mut self) -> String {
-        let rest = self.partial.split_off(cut_point(&self.partial));
-        decode(&std::mem::replace(&mut self.partial, rest))
+/// Add `buf` to the `partial` line, and hand each line it completes to `line`: those ended by
+/// `\n`, and those cut at [`MAX_LINE_BYTES`] (rule 1).
+fn split_lines(
+    partial: &mut Vec<u8>,
+    buf: &[u8],
+    mut line: impl FnMut(String) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut rest = buf;
+    while !rest.is_empty() {
+        if partial.len() >= MAX_LINE_BYTES {
+            // No `\n` in sight: the partial line is a complete one (rule 1).
+            line(cut_partial(partial))?;
+            continue;
+        }
+        // A `\n` right after `room` more bytes still ends a line of the maximum length.
+        let room = MAX_LINE_BYTES - partial.len();
+        let reach = rest.len().min(room + 1);
+        if let Some(end) = rest[..reach].iter().position(|&byte| byte == b'\n') {
+            partial.extend_from_slice(&rest[..end]);
+            line(decode(&std::mem::take(partial)))?;
+            rest = &rest[end + 1..];
+        } else {
+            let taken = rest.len().min(room);
+            partial.extend_from_slice(&rest[..taken]);
+            rest = &rest[taken..];
+        }
     }
+    Ok(())
+}
+
+/// Split `partial`, [`MAX_LINE_BYTES`] long, at [`cut_point`]: return the complete line
+/// before the cut, keep the rest as the partial line.
+fn cut_partial(partial: &mut Vec<u8>) -> String {
+    let rest = partial.split_off(cut_point(partial));
+    decode(&std::mem::replace(partial, rest))
 }
 
 /// Most bytes of one line: a longer one is cut (rule 1), so that output without `\n` (a
@@ -237,14 +395,43 @@ fn cut_point(line: &[u8]) -> usize {
     }
 }
 
-/// The complete lines of one `write` call, queued in parts of at most `limit` bytes (rule 1).
-struct Batch {
-    lines: Vec<String>,
+/// A line a [`Batch`] can queue: raw (`io::Write`) or already styled.
+trait Queued: Sized {
+    /// The bytes it counts in the budget.
+    fn bytes(&self) -> usize;
+
+    /// The content of one queue item.
+    fn into_item(lines: Vec<Self>) -> Lines;
+}
+
+impl Queued for String {
+    fn bytes(&self) -> usize {
+        self.len() + 1
+    }
+
+    fn into_item(lines: Vec<Self>) -> Lines {
+        Lines::Ansi(lines)
+    }
+}
+
+impl Queued for Line<'static> {
+    fn bytes(&self) -> usize {
+        line_bytes(self)
+    }
+
+    fn into_item(lines: Vec<Self>) -> Lines {
+        Lines::Styled(lines)
+    }
+}
+
+/// The complete lines of one call, queued in parts of at most `limit` bytes (rule 1).
+struct Batch<T> {
+    lines: Vec<T>,
     bytes: usize,
     limit: usize,
 }
 
-impl Batch {
+impl<T: Queued> Batch<T> {
     fn new(limit: usize) -> Self {
         Self {
             lines: Vec::new(),
@@ -254,8 +441,8 @@ impl Batch {
     }
 
     /// Add `line`, after queuing the lines so far if it would take the part over the limit.
-    fn push(&mut self, line: String, shared: &Shared) -> io::Result<()> {
-        let bytes = line.len() + 1;
+    fn push(&mut self, line: T, shared: &Shared) -> io::Result<()> {
+        let bytes = line.bytes();
         if !self.lines.is_empty() && self.bytes.saturating_add(bytes) > self.limit {
             self.submit(shared)?;
         }
@@ -270,7 +457,7 @@ impl Batch {
         if self.lines.is_empty() {
             return Ok(());
         }
-        shared.submit(std::mem::take(&mut self.lines))
+        shared.submit(T::into_item(std::mem::take(&mut self.lines)))
     }
 }
 
@@ -280,7 +467,9 @@ fn decode(line: &[u8]) -> String {
     String::from_utf8_lossy(line).into_owned()
 }
 
-/// `line` as text: with SGR sequences for its styles when `styled`, plain otherwise.
+/// `line` as text: with SGR sequences for its styles when `styled`, plain otherwise. The
+/// characters tilefab never shows ([`is_forbidden`]) are left out, as the cell layer does on
+/// the screen: a styled line may hold any text.
 pub(crate) fn encode_line(line: &Line<'_>, styled: bool) -> String {
     let mut out = String::new();
     let mut open = false;
@@ -290,7 +479,7 @@ pub(crate) fn encode_line(line: &Line<'_>, styled: bool) -> String {
             out.push_str(&sgr(style));
             open = style != Style::new();
         }
-        out.push_str(&span.content);
+        out.extend(span.content.chars().filter(|&c| !is_forbidden(c)));
     }
     if open {
         out.push_str("\x1b[0m");
@@ -368,12 +557,15 @@ fn named_index(color: Color) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
+    use std::io::{self, Write};
     use std::sync::Arc;
 
-    use super::{MAX_LINE_BYTES, SessionWriter};
+    use tilefab_core::style::{Color, Style};
+    use tilefab_core::text::{Line, Span};
+
+    use super::{MAX_LINE_BYTES, SessionWriter, encode_line};
     use crate::AfterClose;
-    use crate::shared::{Item, Shared};
+    use crate::shared::{Item, Lines, Shared, WriterState};
 
     /// A writer on a session with `budget` and no owner thread: the test thread stands for
     /// it, so that writes never wait, and the queue is read with [`parts`].
@@ -391,8 +583,11 @@ mod tests {
             .items
             .iter()
             .map(|item| match item {
-                Item::Output { lines, .. } => lines.clone(),
-                _ => panic!("only output is queued"),
+                Item::Output {
+                    lines: Lines::Ansi(lines),
+                    ..
+                } => lines.clone(),
+                _ => panic!("only raw output is queued"),
             })
             .collect()
     }
@@ -465,5 +660,155 @@ mod tests {
         let mut out = writer(10);
         write!(out, "a\nb\nc\n").unwrap();
         assert_eq!(parts(&out), [vec!["a", "b", "c"]]);
+    }
+
+    /// A writer on a session with `budget`, written from a thread that is not its owner:
+    /// writes may wait, `try_write` may be refused.
+    fn foreign_writer(budget: usize) -> SessionWriter {
+        SessionWriter::new(Arc::new(Shared::new(budget, AfterClose::Discard)))
+    }
+
+    /// The text of each line of each item queued, raw or styled.
+    fn texts(writer: &SessionWriter) -> Vec<Vec<String>> {
+        writer
+            .shared
+            .lock()
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Output {
+                    lines: Lines::Ansi(lines),
+                    ..
+                } => lines.clone(),
+                Item::Output {
+                    lines: Lines::Styled(lines),
+                    ..
+                } => lines.iter().map(plain).collect(),
+                _ => panic!("only output is queued"),
+            })
+            .collect()
+    }
+
+    fn plain(line: &Line<'_>) -> String {
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn write_lines_larger_than_the_budget_are_queued_in_parts() {
+        let mut out = writer(10);
+        let lines: Vec<Line<'static>> = (0..1000)
+            .map(|i| Line::from(format!("{i:04}").repeat(64)))
+            .collect();
+        out.write_lines(lines.clone()).unwrap();
+        let parts = texts(&out);
+        assert!(parts.len() >= 3, "{} parts", parts.len());
+        for part in &parts {
+            let bytes: usize = part.iter().map(|line| line.len() + 1).sum();
+            assert!(bytes <= MAX_LINE_BYTES, "a part of {bytes} bytes");
+        }
+        let expected: Vec<String> = lines.iter().map(plain).collect();
+        assert_eq!(parts.concat(), expected, "every line, in order");
+        // Styles count nothing: only the text and its `\n`.
+        let styled = Line::from(vec![Span::styled("ab", Style::new().fg(Color::Red))]);
+        let mut out = writer(usize::MAX);
+        out.write_lines([styled]).unwrap();
+        assert_eq!(out.shared.lock().bytes, 3);
+    }
+
+    #[test]
+    fn write_lines_queues_the_partial_line_first_as_its_own_item() {
+        let mut out = writer(usize::MAX);
+        write!(out, "abc").unwrap();
+        out.write_lines([Line::from("x")]).unwrap();
+        writeln!(out).unwrap();
+        assert_eq!(texts(&out), [vec!["abc"], vec!["x"], vec![""]]);
+        // Nothing to write: only the partial line.
+        write!(out, "def").unwrap();
+        out.write_lines(Vec::new()).unwrap();
+        assert_eq!(texts(&out).last().unwrap(), &["def"]);
+        out.write_lines(Vec::new()).unwrap();
+        assert_eq!(texts(&out).len(), 4, "an empty call queues nothing");
+    }
+
+    #[test]
+    fn try_write_is_refused_over_the_budget_and_leaves_the_writer_as_it_was() {
+        let mut out = foreign_writer(4);
+        out.try_write(b"first\n").unwrap();
+        assert_eq!(out.shared.lock().bytes, 6);
+        // A partial line, accepted: nothing to queue.
+        assert_eq!(out.try_write(b"part").unwrap(), 4);
+        let error = out.try_write(b"ial\nmore").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        let error = out.try_write_lines([Line::from("styled")]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(texts(&out), [vec!["first"]], "nothing queued");
+        assert_eq!(out.partial, b"part", "the partial line unchanged");
+        // Room again: the partial line and the styled lines go as one item.
+        out.shared.release(6);
+        out.try_write_lines([Line::from("styled")]).unwrap();
+        assert_eq!(texts(&out)[1], ["part", "styled"]);
+        assert_eq!(out.partial, b"");
+    }
+
+    #[test]
+    fn an_accepted_try_write_is_one_item_whatever_its_size() {
+        let mut out = foreign_writer(10);
+        let lines: Vec<String> = (0..1000).map(|i| format!("{i:04}").repeat(64)).collect();
+        out.try_write(format!("{}\n", lines.join("\n")).as_bytes())
+            .unwrap();
+        assert_eq!(texts(&out), [lines]);
+        // Longer than 64 KiB: still cut.
+        let mut out = foreign_writer(10);
+        let long = "x".repeat(MAX_LINE_BYTES + 10);
+        out.try_write(format!("{long}\n").as_bytes()).unwrap();
+        let parts = texts(&out);
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].len(), 2);
+        assert_eq!(parts[0].concat(), long);
+    }
+
+    #[test]
+    fn try_write_while_closing_and_after_the_close() {
+        let mut out = foreign_writer(usize::MAX);
+        out.shared.lock().writers = WriterState::Closing;
+        let error = out.try_write(b"closing\n").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        let error = out.try_write_lines([Line::from("closing")]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        out.shared.lock().writers = WriterState::Closed;
+        let error = out.try_write(b"closed\n").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        let error = out.try_write_lines([Line::from("closed")]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(texts(&out), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn try_write_on_the_owner_thread_is_never_refused() {
+        let mut out = writer(0);
+        for i in 0..100 {
+            writeln!(out, "blocking {i}").unwrap();
+            out.try_write(format!("free {i}\n").as_bytes()).unwrap();
+            out.try_write_lines([Line::from(format!("styled {i}"))])
+                .unwrap();
+        }
+        assert_eq!(texts(&out).len(), 300);
+        // While closing, its lines are kept for after the close.
+        out.shared.lock().writers = WriterState::Closing;
+        out.try_write(b"late\n").unwrap();
+        assert_eq!(out.shared.lock().late.len(), 1);
+    }
+
+    #[test]
+    fn encode_line_leaves_out_the_characters_never_shown() {
+        let line = Line::from(vec![Span::styled(
+            "a\nb\x1b[31mc\u{202E}d\u{2028}e",
+            Style::new().fg(Color::Red),
+        )]);
+        assert_eq!(encode_line(&line, false), "ab[31mcde");
+        assert_eq!(encode_line(&line, true), "\x1b[0;31mab[31mcde\x1b[0m");
     }
 }
