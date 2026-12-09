@@ -17,7 +17,7 @@ use tilefab_term::Terminal;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::options::SessionEvent;
-use crate::shared::{Finish, Item, Shared, WriterState, copy_error, panicked};
+use crate::shared::{Finish, Item, Lines, Shared, WriterState, copy_error, panicked};
 use crate::status::{self, StatusRow};
 
 /// The terminal the owner thread draws on: the real one, or a simulated one (tests).
@@ -190,7 +190,7 @@ impl<S: Screen> Owner<S> {
         let mut resized = None;
         for item in items {
             match item {
-                Item::Output { lines, bytes } => self.queue_lines(&lines, bytes),
+                Item::Output { lines, bytes } => self.queue_lines(lines, bytes),
                 Item::Key(key) if input => {
                     let event = self.editor.handle_key(key);
                     self.editor_event(event);
@@ -212,9 +212,11 @@ impl<S: Screen> Owner<S> {
                 }
                 Item::ClearScreen => self.entries.push_back(Entry::clear()),
                 Item::Prompt(prompt) => self.prompt = prompt,
+                Item::Completer(completer) => self.editor.set_completer(completer),
+                Item::Hinter(hinter) => self.editor.set_hinter(hinter),
                 Item::Status { rows, lines, bytes } => {
                     if !lines.is_empty() {
-                        self.queue_lines(&lines, bytes);
+                        self.queue_lines(lines, bytes);
                     }
                     self.status = rows;
                 }
@@ -266,10 +268,10 @@ impl<S: Screen> Owner<S> {
         let _ = self.events.send(Ok(event));
     }
 
-    /// The lines of one `write` call, filtered by `Line::from_ansi`.
-    fn queue_lines(&mut self, lines: &[String], bytes: usize) {
-        let lines = lines.iter().map(|line| Line::from_ansi(line)).collect();
-        self.queue_rows(lines, bytes);
+    /// The lines of one queue item: raw ones filtered by `Line::from_ansi`, styled ones as
+    /// they are.
+    fn queue_lines(&mut self, lines: Lines, bytes: usize) {
+        self.queue_rows(lines.into_lines(), bytes);
     }
 
     /// Queue `lines` as one entry of `bytes` bytes, wrapped when handed over.
@@ -463,7 +465,7 @@ impl<S: Screen> Owner<S> {
                 for item in items {
                     if let Item::Output { lines, bytes } | Item::Status { lines, bytes, .. } = item
                     {
-                        queued_lines.extend(lines.iter().map(|line| Line::from_ansi(line)));
+                        queued_lines.extend(lines.into_lines());
                         self.shared.release(bytes);
                     }
                 }
@@ -514,7 +516,8 @@ impl<S: Screen> Owner<S> {
         }
         let late = std::mem::take(&mut self.shared.lock().late);
         if !late.is_empty() {
-            let _ = self.shared.write_after_close(&late);
+            let late: Vec<Line<'static>> = late.into_iter().flat_map(Lines::into_lines).collect();
+            let _ = self.shared.write_lines_after_close(&late);
         }
         // 6. The signal listener keeps running: from now on a signal ends the process (tokio
         // never gives a signal back its default action once it is handled).

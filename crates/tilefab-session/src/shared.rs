@@ -14,16 +14,60 @@ use std::thread::ThreadId;
 use crossterm::event::KeyEvent;
 use tilefab_core::layout::Size;
 use tilefab_core::text::Line;
+use tilefab_input::{Completer, Hinter};
 
 use crate::options::AfterClose;
 use crate::status::StatusRow;
 use crate::writer::encode_line;
 
+/// The complete lines of one queue item: one kind of content per item.
+pub(crate) enum Lines {
+    /// Raw lines from `io::Write`, decoded by `Line::from_ansi` on the owner thread.
+    Ansi(Vec<String>),
+    /// Lines already styled.
+    Styled(Vec<Line<'static>>),
+}
+
+impl Lines {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Ansi(lines) => lines.is_empty(),
+            Self::Styled(lines) => lines.is_empty(),
+        }
+    }
+
+    /// The bytes they count in the budget: each line and its `\n` (styles count nothing).
+    pub fn bytes(&self) -> usize {
+        match self {
+            Self::Ansi(lines) => lines.iter().map(|line| line.len() + 1).sum(),
+            Self::Styled(lines) => lines.iter().map(line_bytes).sum(),
+        }
+    }
+
+    /// The lines to draw: the raw ones filtered by `Line::from_ansi`, the styled ones as
+    /// they are (the cell layer filters every path to the screen).
+    pub fn into_lines(self) -> Vec<Line<'static>> {
+        match self {
+            Self::Ansi(lines) => lines.iter().map(|line| Line::from_ansi(line)).collect(),
+            Self::Styled(lines) => lines,
+        }
+    }
+}
+
+/// The bytes a styled line counts in the budget: those of its text, and one for its `\n`.
+pub(crate) fn line_bytes(line: &Line<'_>) -> usize {
+    line.spans
+        .iter()
+        .map(|span| span.content.len())
+        .sum::<usize>()
+        + 1
+}
+
 /// One thing for the owner thread to do, in the order it was queued.
 pub(crate) enum Item {
     /// The complete lines of one `write` call, and the bytes they count in the budget.
     Output {
-        lines: Vec<String>,
+        lines: Lines,
         bytes: usize,
     },
     Key(KeyEvent),
@@ -38,11 +82,15 @@ pub(crate) enum Item {
     History(String),
     ClearScreen,
     Prompt(Line<'static>),
+    /// A new completer for the line editor (`SessionControl::set_completer`).
+    Completer(Option<Box<dyn Completer>>),
+    /// A new hinter for the line editor (`SessionControl::set_hinter`).
+    Hinter(Option<Box<dyn Hinter>>),
     /// New status rows, after `lines` (printed in the same frame), and the bytes these
     /// lines count in the budget.
     Status {
         rows: Vec<StatusRow>,
-        lines: Vec<String>,
+        lines: Lines,
         bytes: usize,
     },
     /// The keyboard thread could not read: the session ends.
@@ -70,11 +118,21 @@ pub(crate) struct State {
     /// terminal.
     pub bytes: usize,
     pub writers: WriterState,
-    /// `finish` was called.
+    /// `finish` was called, and not taken by the owner thread yet.
     pub finish: Option<Finish>,
+    /// `finish` was called (it stays true once the owner thread takes it).
+    pub finish_requested: bool,
     /// Lines written by the owner thread itself while closing: printed after the
     /// restoration, as writes after close.
-    pub late: Vec<String>,
+    pub late: Vec<Lines>,
+}
+
+impl State {
+    /// Whether the session still takes changes of the prompt line: not once `finish` was
+    /// called, nor once the session is closing.
+    pub fn is_open(&self) -> bool {
+        self.writers == WriterState::Open && !self.finish_requested
+    }
 }
 
 /// A call to `finish`, with its message.
@@ -130,6 +188,7 @@ impl Shared {
                 bytes: 0,
                 writers: WriterState::Open,
                 finish: None,
+                finish_requested: false,
                 late: Vec::new(),
             }),
             owner_wake: Condvar::new(),
@@ -181,17 +240,84 @@ impl Shared {
         self.owner.get() == Some(&std::thread::current().id())
     }
 
-    /// Queue the complete `lines` of one `write` call, following the writer rules.
-    pub fn submit(&self, lines: Vec<String>) -> io::Result<()> {
-        #[cfg(any(test, feature = "testing"))]
-        if let Some(capture) = &self.capture {
-            for line in lines {
-                // The receiver may be gone: the lines are then dropped, as it asked.
-                let _ = capture.send(Line::from_ansi(&line));
-            }
-            return Ok(());
+    /// Queue `item` if the session still takes changes (see [`State::is_open`]); return
+    /// whether it was queued. Never waits.
+    pub fn push_if_open(&self, item: Item) -> bool {
+        let mut state = self.lock();
+        if !state.is_open() {
+            // `item` (a completer, a hinter) is dropped after the lock is released.
+            return false;
         }
+        state.items.push_back(item);
+        drop(state);
+        self.owner_wake.notify_one();
+        true
+    }
+
+    /// Send `lines` to the receiver of `SessionWriter::capture`, if this writer has one;
+    /// give them back otherwise.
+    #[cfg(any(test, feature = "testing"))]
+    fn to_capture(&self, lines: Lines) -> Option<Lines> {
+        let Some(capture) = &self.capture else {
+            return Some(lines);
+        };
+        for line in lines.into_lines() {
+            // The receiver may be gone: the lines are then dropped, as it asked.
+            let _ = capture.send(line);
+        }
+        None
+    }
+
+    /// Without the `testing` feature, no writer captures its lines.
+    #[cfg(not(any(test, feature = "testing")))]
+    #[expect(
+        clippy::unnecessary_wraps,
+        clippy::unused_self,
+        reason = "the same signature as with the `testing` feature"
+    )]
+    fn to_capture(&self, lines: Lines) -> Option<Lines> {
+        Some(lines)
+    }
+
+    /// Queue the complete `lines` of one `write` call, following the writer rules.
+    pub fn submit(&self, lines: Lines) -> io::Result<()> {
+        let Some(lines) = self.to_capture(lines) else {
+            return Ok(());
+        };
         self.submit_with(lines, None)
+    }
+
+    /// Queue `lines` as one item without waiting (`SessionWriter::try_write`): refused with
+    /// `WouldBlock` when the budget is exceeded or the session is closing, except on the
+    /// owner thread; after the close, a write after close.
+    pub fn try_submit(&self, lines: Lines) -> io::Result<()> {
+        let Some(lines) = self.to_capture(lines) else {
+            return Ok(());
+        };
+        let bytes = lines.bytes();
+        let mine = self.on_owner_thread();
+        let mut state = self.lock();
+        match state.writers {
+            WriterState::Open if mine || state.bytes <= self.budget => {
+                state.bytes += bytes;
+                state.items.push_back(Item::Output { lines, bytes });
+                drop(state);
+                self.owner_wake.notify_one();
+                Ok(())
+            }
+            WriterState::Closing if mine => {
+                state.late.push(lines);
+                Ok(())
+            }
+            WriterState::Open | WriterState::Closing => Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "the session is busy: output not queued",
+            )),
+            WriterState::Closed => {
+                drop(state);
+                self.write_after_close(lines)
+            }
+        }
     }
 
     /// Replace the status rows (`SessionStatus::set`): never waits, does nothing once the
@@ -220,7 +346,7 @@ impl Shared {
         }
         state.items.push_back(Item::Status {
             rows,
-            lines: Vec::new(),
+            lines: Lines::Ansi(Vec::new()),
             bytes: 0,
         });
         drop(state);
@@ -229,10 +355,10 @@ impl Shared {
 
     /// Queue `lines` then the status `rows`, in the same frame (`SessionStatus::print_and_set`):
     /// the lines follow the writer rules, the rows are dropped once the session is closing.
-    pub fn print_and_set_status(&self, lines: Vec<String>, rows: Vec<StatusRow>) -> io::Result<()> {
+    pub fn print_and_set_status(&self, lines: Lines, rows: Vec<StatusRow>) -> io::Result<()> {
         #[cfg(any(test, feature = "testing"))]
         if let Some(capture) = &self.status_capture {
-            let lines = lines.iter().map(|line| Line::from_ansi(line)).collect();
+            let lines = lines.into_lines();
             let _ = capture.send(crate::testing::StatusUpdate::new(lines, rows));
             return Ok(());
         }
@@ -242,8 +368,8 @@ impl Shared {
     /// Queue `lines`, with status `rows` when given, following the writer rules: wait for
     /// room in the budget (except on the owner thread), wait during the closing, then go to
     /// the after-close destination. The rows are dropped once the session is closing.
-    fn submit_with(&self, lines: Vec<String>, rows: Option<Vec<StatusRow>>) -> io::Result<()> {
-        let bytes = lines.iter().map(|line| line.len() + 1).sum();
+    fn submit_with(&self, lines: Lines, rows: Option<Vec<StatusRow>>) -> io::Result<()> {
+        let bytes = lines.bytes();
         let mine = self.on_owner_thread();
         let mut state = self.lock();
         loop {
@@ -267,7 +393,7 @@ impl Shared {
                 }
                 // The owner thread restores the terminal: it cannot wait for itself.
                 WriterState::Closing if mine => {
-                    state.late.extend(lines);
+                    state.late.push(lines);
                     return Ok(());
                 }
                 WriterState::Closing => {
@@ -278,19 +404,18 @@ impl Shared {
                 }
                 WriterState::Closed => {
                     drop(state);
-                    return self.write_after_close(&lines);
+                    return self.write_after_close(lines);
                 }
             }
         }
     }
 
     /// The writes of a closed session (see [`AfterClose`]).
-    pub fn write_after_close(&self, lines: &[String]) -> io::Result<()> {
-        let lines: Vec<Line<'static>> = lines.iter().map(|line| Line::from_ansi(line)).collect();
-        self.write_lines_after_close(&lines)
+    pub fn write_after_close(&self, lines: Lines) -> io::Result<()> {
+        self.write_lines_after_close(&lines.into_lines())
     }
 
-    /// [`write_after_close`](Self::write_after_close) for lines already filtered.
+    /// [`write_after_close`](Self::write_after_close) for lines already converted.
     pub fn write_lines_after_close(&self, lines: &[Line<'_>]) -> io::Result<()> {
         if self.after_close == AfterClose::Discard {
             return Err(io::Error::new(
@@ -327,8 +452,8 @@ impl Shared {
     }
 }
 
-/// Write `lines` (filtered by `Line::from_ansi`): styled again with SGR when `styled`, as plain
-/// text otherwise. The original bytes never reach `out`.
+/// Write `lines`, without the characters tilefab never shows (see `encode_line`): styled again
+/// with SGR when `styled`, as plain text otherwise. The original bytes never reach `out`.
 fn write_lines(out: &mut impl Write, lines: &[Line<'_>], styled: bool) -> io::Result<()> {
     for line in lines {
         out.write_all(encode_line(line, styled).as_bytes())?;
@@ -364,6 +489,27 @@ mod tests {
         vec![StatusRow::Line(Line::from(name.to_string()))]
     }
 
+    fn ansi(lines: &[&str]) -> Lines {
+        Lines::Ansi(lines.iter().map(|line| (*line).to_string()).collect())
+    }
+
+    /// The text of `lines`, joined with `,`.
+    fn joined(lines: &Lines) -> String {
+        match lines {
+            Lines::Ansi(lines) => lines.join(","),
+            Lines::Styled(lines) => lines
+                .iter()
+                .map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect()
+                })
+                .collect::<Vec<String>>()
+                .join(","),
+        }
+    }
+
     /// The queued items, as text: `out:<lines>` or `status:<rows>|<lines>`.
     fn queued(shared: &Shared) -> Vec<String> {
         let text = |row: &StatusRow| match row {
@@ -380,11 +526,11 @@ mod tests {
             .items
             .iter()
             .map(|item| match item {
-                Item::Output { lines, .. } => format!("out:{}", lines.join(",")),
+                Item::Output { lines, .. } => format!("out:{}", joined(lines)),
                 Item::Status { rows, lines, .. } => format!(
                     "status:{}|{}",
                     rows.iter().map(text).collect::<Vec<_>>().join(","),
-                    lines.join(",")
+                    joined(lines)
                 ),
                 _ => "other".to_string(),
             })
@@ -403,7 +549,7 @@ mod tests {
     fn rows_stay_in_order_with_the_output() {
         let shared = shared();
         shared.set_status(rows("10%"));
-        shared.submit(vec!["line".into()]).unwrap();
+        shared.submit(ansi(&["line"])).unwrap();
         shared.set_status(rows("20%"));
         assert_eq!(queued(&shared), ["status:10%|", "out:line", "status:20%|"]);
     }
@@ -412,7 +558,7 @@ mod tests {
     fn an_update_with_lines_is_never_replaced() {
         let shared = shared();
         shared
-            .print_and_set_status(vec!["done".into()], rows("a"))
+            .print_and_set_status(ansi(&["done"]), rows("a"))
             .unwrap();
         shared.set_status(rows("b"));
         assert_eq!(queued(&shared), ["status:a|done", "status:b|"]);
@@ -433,7 +579,7 @@ mod tests {
     fn printed_lines_count_in_the_budget() {
         let shared = shared();
         shared
-            .print_and_set_status(vec!["abc".into(), "de".into()], Vec::new())
+            .print_and_set_status(ansi(&["abc", "de"]), Vec::new())
             .unwrap();
         // Each line and its `\n`.
         assert_eq!(shared.lock().bytes, 7);
@@ -450,7 +596,7 @@ mod tests {
         let shared = shared();
         shared.lock().writers = WriterState::Closed;
         let error = shared
-            .print_and_set_status(vec!["late".into()], rows("x"))
+            .print_and_set_status(ansi(&["late"]), rows("x"))
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
         assert_eq!(queued(&shared), Vec::<String>::new());

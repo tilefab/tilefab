@@ -805,18 +805,24 @@ spawns no task, so it works with any executor.
 - `session.writer()` gives a `SessionWriter`: an `io::Write`, `Clone + Send + Sync`, for
   `writeln!`, a logger or any task. Each `write!` is printed in one piece, nothing is ever
   dropped (a writer waits when too much output is queued), and escape sequences other than
-  SGR colors are removed.
+  SGR colors are removed. `write_lines` prints `Line`s already styled, without encoding them
+  as ANSI first (see [Styled lines](#styled-lines-without-ansi) below), and `try_write`
+  returns an error instead of waiting (see [Never waiting for the
+  terminal](#never-waiting-for-the-terminal)).
 - `session.next_event().await` returns a `SessionEvent`: `Line` (Enter; the line is also
   printed above, after its prompt), `Resized`, `Interrupted { abandoned }` (Ctrl+C: as in
   readline, the line is cleared, and printed above with `^C`; `abandoned` is its text, empty on
   an empty line), `Eof` (Ctrl+D on an empty line). The future can be dropped and created again (in a `select!`) without losing
   an event.
 - `session.add_history(line)`, `clear_screen()` and `set_prompt(…)` are queued after the
-  output already written. Ctrl+L clears the screen too, without an event (rebind it in the
+  output already written; `session.control()` gives a handle that does the same from any task
+  (see [Controlling the session from another
+  task](#controlling-the-session-from-another-task)). Ctrl+L clears the screen too, without an event (rebind it in the
   keymap to use it otherwise); with the editor alone, it gives `EditorEvent::ClearScreen`.
 - `SessionOptions::completer(…)` gives the session's editor Tab completion (see
   [Completion](#a-prompt-with-the-line-editor)), and `hinter(…)` replaces the hint source
   (`None` turns hints off); both run on the session's thread and must not block.
+  `session.set_completer(…)` and `set_hinter(…)` replace them while the session runs.
   `session.take_history_error()` reports, once, an error writing the history file (it is
   checked after each submitted line and each `add_history`).
 - `session.size()` is the terminal size, known from the start and updated before `Resized`
@@ -872,6 +878,57 @@ fn main() -> io::Result<()> {
 }
 # }
 # fn main() {}
+```
+
+### Styled lines, without ANSI
+
+An application that already holds `Line`s (built with the styling API, or rebuilt from
+structured records received over the network) prints them with `writer.write_lines(lines)`:
+nothing is encoded as SGR, nothing is decoded again. Each `Line` is exactly one line, wrapped
+at the screen width, never split (a `\n` inside a span does not start a new line), and the
+characters tilefab never shows (controls, ESC included, bidi controls) are left out, on the
+screen as after the session. The other rules of the writer apply: one call is printed in one
+piece, in order with the other writers; a partial line written before (`write!` without `\n`)
+is printed first; the call waits when too much output is queued. `status.print_lines_and_set`
+and `session.print_lines_and_set_status` do the same for a last line that replaces status
+rows.
+
+```rust
+# #[cfg(all(feature = "tokio", feature = "testing"))]
+# mod example {
+use std::io;
+
+use tilefab::{Color, Line, SessionWriter, Span, Style};
+
+/// One event of the engine, as received over the network.
+pub struct TaskDone {
+    pub name: String,
+    pub ok: bool,
+}
+
+/// Print an event as a styled line.
+pub fn print_event(out: &mut SessionWriter, event: &TaskDone) -> io::Result<()> {
+    let (word, color) = if event.ok { ("done", Color::Green) } else { ("failed", Color::Red) };
+    out.write_lines([Line::from(vec![
+        Span::styled(word, Style::new().fg(color)),
+        Span::raw(format!(": {}", event.name)),
+    ])])
+}
+
+pub fn main() -> io::Result<()> {
+    // A writer not connected to a terminal (`testing` feature), and the lines it printed.
+    let (mut out, mut lines) = SessionWriter::capture();
+    print_event(&mut out, &TaskDone { name: "backup".into(), ok: false })?;
+    let line = lines.try_next().expect("one line");
+    assert_eq!(line.spans[0].style.fg, Some(Color::Red));
+    assert_eq!(line.spans[1].content, ": backup");
+    Ok(())
+}
+# }
+# fn main() {
+#     #[cfg(all(feature = "tokio", feature = "testing"))]
+#     example::main().unwrap();
+# }
 ```
 
 **Status rows.** `session.set_status(rows)` draws live rows between the output and the
@@ -969,6 +1026,83 @@ pub fn main() -> std::io::Result<()> {
 To test code that updates rows, `SessionStatus::capture()` (`testing` feature) gives a handle
 not connected to a terminal and the sequence of updates it made, without coalescing them.
 
+## Controlling the session from another task
+
+The prompt, the completer, the hinter, the history and the screen belong to the `Session`
+too, and so to the code that awaits its events. A task that learns something the prompt line
+should show (a network task that loses its connection, receives a catalogue of commands, runs
+a command on the user's behalf) uses `session.control()` instead: a `SessionControl`,
+`Clone + Send + Sync` like the other handles, with `set_prompt`, `set_completer`,
+`set_hinter`, `add_history`, `clear_screen` and `is_open`.
+
+Every change is queued with the keys and the output, in order: keys typed before a
+`set_completer` are completed with the old completer, keys typed after it with the new one, and
+a prompt set after a write is never drawn before that write. No method waits. An open
+completion menu is kept when the completer changes (the user can still pick a candidate); the
+hint is computed again at the next frame. The completer and the hinter run on the session's
+thread: a completer backed by the network answers from a catalogue received earlier, never by
+a request. From the start of `finish`, every method does nothing and `is_open` returns false,
+so a handle kept by a task that outlives the session is harmless.
+
+With these three handles (`SessionWriter`, `SessionStatus`, `SessionControl`), a network task
+needs no access to the `Session`: only the input events and `finish` stay with the task that
+owns it.
+
+```rust
+# #[cfg(all(feature = "tokio", feature = "testing"))]
+# mod example {
+use tilefab::{
+    Candidate, Completer, Completions, Line, Session, SessionControl, SessionOptions, Size,
+};
+
+/// Completes the first word with the tasks of the catalogue.
+struct Catalogue(Vec<String>);
+
+impl Completer for Catalogue {
+    fn complete(&self, line: &str, cursor: usize) -> Completions {
+        let typed = &line[..cursor];
+        let candidates = self
+            .0
+            .iter()
+            .filter(|task| task.starts_with(typed))
+            .map(|task| Candidate::new(task.clone()))
+            .collect();
+        Completions { start: 0, candidates }
+    }
+}
+
+/// The network task: connected, it receives the catalogue; then the connection drops.
+fn follow_the_engine(control: SessionControl) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let tasks = vec!["backup".to_string(), "rebuild-index".to_string()];
+        control.set_completer(Some(Box::new(Catalogue(tasks))));
+        control.set_prompt(Line::from("engine-a> "));
+        // … later, the connection is lost: no completion until the next catalogue.
+        control.set_completer(None);
+        control.set_prompt(Line::from("(disconnected)> "));
+    })
+}
+
+pub fn main() -> std::io::Result<()> {
+    // A simulated terminal (`testing` feature) stands for `Session::open` here.
+    let (session, terminal) =
+        Session::open_simulated(SessionOptions::new("(connecting)> "), Size::new(40, 6))?;
+    follow_the_engine(session.control()).join().expect("the task panicked");
+    # let start = std::time::Instant::now();
+    # while !terminal.screen_lines().iter().any(|line| line.starts_with("(disconnected)>")) {
+    #     assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    #     std::thread::sleep(std::time::Duration::from_millis(5));
+    # }
+    session.finish_blocking(None)?;
+    Ok(())
+}
+# }
+# fn main() {
+#     #[cfg(all(feature = "tokio", feature = "testing"))]
+#     example::main().unwrap();
+# }
+```
+
 ## Logs from `tracing`
 
 The logs of a program, and of its dependencies, must go through the terminal too (see
@@ -1028,6 +1162,71 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `tilefab` itself logs a few warnings through `tracing` (lines dropped, a cursor query that
 failed): they arrive the same way.
+
+### Never waiting for the terminal
+
+A `SessionWriter` never loses output: when too much is waiting to be drawn, a `write` waits
+for the terminal. A producer that must never be slowed down by its view (an engine that also
+shows its events on a local console, behind a slow SSH link or a paused terminal) uses
+`try_write` and `try_write_lines` instead: they return an `io::ErrorKind::WouldBlock` error
+rather than wait, and write nothing of that call (a partial line stays as it was). The
+producer decides what to do with what it could not print: drop it, count it, summarize it.
+`write` itself is unchanged: not waiting is chosen at each call.
+
+```rust
+# #[cfg(all(feature = "tokio", feature = "testing"))]
+# mod example {
+use std::io;
+
+use tilefab::{Line, SessionWriter};
+
+/// Prints the events of an engine without ever slowing it down.
+pub struct Console {
+    out: SessionWriter,
+    dropped: usize,
+}
+
+impl Console {
+    pub fn new(out: SessionWriter) -> Self {
+        Self { out, dropped: 0 }
+    }
+
+    pub fn event(&mut self, line: Line<'static>) -> io::Result<()> {
+        // Once the terminal caught up, say how many lines were dropped meanwhile.
+        if self.dropped > 0 {
+            let summary = Line::from(format!("… {} lines dropped", self.dropped));
+            match self.out.try_write_lines([summary]) {
+                Ok(()) => self.dropped = 0,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    self.dropped += 1;
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        match self.out.try_write_lines([line]) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                self.dropped += 1;
+                Ok(())
+            }
+            other => other,
+        }
+    }
+}
+
+pub fn main() -> io::Result<()> {
+    let (out, mut lines) = SessionWriter::capture();
+    let mut console = Console::new(out);
+    console.event(Line::from("task 1 started"))?;
+    assert_eq!(lines.try_next().expect("one line").spans[0].content, "task 1 started");
+    Ok(())
+}
+# }
+# fn main() {
+#     #[cfg(all(feature = "tokio", feature = "testing"))]
+#     example::main().unwrap();
+# }
+```
 
 ## Running without a terminal
 

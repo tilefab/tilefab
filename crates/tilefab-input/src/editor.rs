@@ -310,23 +310,88 @@ impl LineEditor {
     /// Use `hinter` instead of the default [`HistoryHinter`].
     #[must_use]
     pub fn with_hinter(mut self, hinter: impl Hinter + 'static) -> Self {
-        self.hinter = Some(Box::new(hinter));
+        self.set_hinter(Some(Box::new(hinter)));
         self
     }
 
     /// No hints at all, whatever [`EditorConfig::hints`] says.
     #[must_use]
     pub fn without_hinter(mut self) -> Self {
-        self.hinter = None;
-        self.hint_cache.valid = false;
+        self.set_hinter(None);
         self
     }
 
     /// Complete with `completer` on Tab (without one, Tab does nothing).
     #[must_use]
     pub fn with_completer(mut self, completer: impl Completer + 'static) -> Self {
-        self.completer = Some(Box::new(completer));
+        self.set_completer(Some(Box::new(completer)));
         self
+    }
+
+    /// Replace the completer, from the next Tab on (`None`: Tab does nothing). An open
+    /// completion menu is kept, with the candidates of the old completer: the user can still
+    /// pick one or cancel.
+    ///
+    /// ```
+    /// use tilefab_input::{Candidate, Completer, Completions, EditorConfig, EditorEvent, LineEditor};
+    /// use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    ///
+    /// /// Completes the whole line with one name.
+    /// struct One(&'static str);
+    ///
+    /// impl Completer for One {
+    ///     fn complete(&self, line: &str, cursor: usize) -> Completions {
+    ///         let candidates = self.0.starts_with(&line[..cursor])
+    ///             .then(|| Candidate::new(self.0))
+    ///             .into_iter()
+    ///             .collect();
+    ///         Completions { start: 0, candidates }
+    ///     }
+    /// }
+    ///
+    /// let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    /// let mut editor = LineEditor::new(EditorConfig::default());
+    /// let _ = editor.handle_key(key(KeyCode::Char('s')));
+    /// assert_eq!(editor.handle_key(key(KeyCode::Tab)), EditorEvent::Ignored);
+    /// // The catalogue arrived: Tab completes from now on.
+    /// editor.set_completer(Some(Box::new(One("status"))));
+    /// let _ = editor.handle_key(key(KeyCode::Tab));
+    /// assert_eq!(editor.value(), "status");
+    /// ```
+    pub fn set_completer(&mut self, completer: Option<Box<dyn Completer>>) {
+        self.completer = completer;
+    }
+
+    /// Replace the hinter, from the next [`render`](Self::render) on (`None`: no hints;
+    /// `Some(Box::new(HistoryHinter))` restores the default). A hint dismissed with `Esc`
+    /// stays dismissed until the next change of the line.
+    ///
+    /// ```
+    /// use tilefab_input::{EditorConfig, Hinter, History, LineEditor};
+    /// use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    /// use tilefab_core::buffer::Buffer;
+    /// use tilefab_core::layout::Rect;
+    /// use tilefab_core::text::Line;
+    ///
+    /// /// Suggests ` --all` after any line.
+    /// struct All;
+    ///
+    /// impl Hinter for All {
+    ///     fn hint(&self, _line: &str, _history: &History) -> Option<String> {
+    ///         Some(" --all".into())
+    ///     }
+    /// }
+    ///
+    /// let mut editor = LineEditor::new(EditorConfig::default());
+    /// let _ = editor.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    /// editor.set_hinter(Some(Box::new(All)));
+    /// let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));
+    /// let _ = editor.render(buf.area(), &mut buf, &Line::from("> "));
+    /// assert_eq!(buf.lines()[0].trim_end(), "> x --all");
+    /// ```
+    pub fn set_hinter(&mut self, hinter: Option<Box<dyn Hinter>>) {
+        self.hinter = hinter;
+        self.hint_cache.valid = false;
     }
 
     /// The history of submitted lines.

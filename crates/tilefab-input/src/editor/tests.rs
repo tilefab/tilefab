@@ -1318,3 +1318,63 @@ fn bidi_controls_are_neither_typed_nor_pasted() {
         "a separator is a line break: a space"
     );
 }
+
+#[test]
+fn set_completer_replaces_the_completer_from_the_next_tab() {
+    let mut e = completing(&["start"], "st");
+    e.set_completer(None);
+    assert_eq!(e.execute(Command::Complete), EditorEvent::Ignored);
+    assert_eq!(shown(&e), "st|");
+    e.set_completer(Some(Box::new(Names(&["stop"]))));
+    assert_eq!(e.execute(Command::Complete), EditorEvent::Changed);
+    assert_eq!(shown(&e), "stop|");
+}
+
+#[test]
+fn set_completer_keeps_an_open_menu_and_its_candidates() {
+    let mut e = completing(&["status", "stop"], "st");
+    let _ = e.execute(Command::Complete);
+    assert!(menu_open(&e));
+    assert_eq!(shown(&e), "status|");
+    e.set_completer(Some(Box::new(Names(&["stack"]))));
+    assert!(menu_open(&e), "the menu stays open");
+    // The candidates of the old completer: the selection still moves among them.
+    let _ = e.execute(Command::Complete);
+    assert_eq!(shown(&e), "stop|");
+    let _ = e.execute(Command::Abort);
+    assert!(!menu_open(&e));
+    assert_eq!(shown(&e), "st|");
+    // The new completer, from the next Tab.
+    let _ = e.execute(Command::Complete);
+    assert_eq!(shown(&e), "stack|");
+}
+
+#[test]
+fn set_hinter_changes_the_hint_at_once_and_none_removes_it() {
+    struct Bang;
+    impl Hinter for Bang {
+        fn hint(&self, _: &str, _: &History) -> Option<String> {
+            Some("!".to_string())
+        }
+    }
+    let mut e = with_history(&["start alpha"]);
+    type_text(&mut e, "st");
+    let drawn = |e: &mut LineEditor| {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));
+        let _ = e.render(buf.area(), &mut buf, &Line::from("> "));
+        buf.lines()[0].trim_end().to_string()
+    };
+    assert_eq!(drawn(&mut e), "> start alpha");
+    // Same line, new hinter: the cached hint is not reused.
+    e.set_hinter(Some(Box::new(Bang)));
+    assert_eq!(drawn(&mut e), "> st!");
+    e.set_hinter(None);
+    assert_eq!(drawn(&mut e), "> st");
+    // A dismissed hint stays dismissed until the line changes.
+    e.set_hinter(Some(Box::new(HistoryHinter)));
+    let _ = e.execute(Command::Cancel);
+    e.set_hinter(Some(Box::new(Bang)));
+    assert_eq!(drawn(&mut e), "> st");
+    type_text(&mut e, "a");
+    assert_eq!(drawn(&mut e), "> sta!");
+}
