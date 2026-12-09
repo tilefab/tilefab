@@ -916,3 +916,366 @@ fn a_history_write_error_is_reported_once() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A red span, then a plain one.
+fn styled_line(red: &str, plain: &str) -> Line<'static> {
+    use tilefab_core::style::{Color, Style};
+    use tilefab_core::text::Span;
+    Line::from(vec![
+        Span::styled(red.to_string(), Style::new().fg(Color::Red)),
+        Span::raw(plain.to_string()),
+    ])
+}
+
+#[test]
+fn a_styled_line_gives_the_cells_of_the_same_text_written_as_sgr() {
+    use tilefab_core::buffer::Buffer;
+    use tilefab_core::layout::Rect;
+
+    use crate::shared::Lines;
+    let styled = styled_line("red", " plain");
+    let decoded = Lines::Ansi(vec!["\x1b[31mred\x1b[0m plain".into()]).into_lines();
+    let cells = |line: &Line<'_>| {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));
+        line.render_to(buf.area(), &mut buf);
+        buf
+    };
+    assert_eq!(cells(&styled), cells(&decoded[0]));
+    // On screen: the same text, by both paths.
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let mut out = session.writer();
+    writeln!(out, "\x1b[31mred\x1b[0m plain (ansi)").unwrap();
+    out.write_lines([styled_line("red", " plain (styled)")])
+        .unwrap();
+    session.finish_blocking(None).unwrap();
+    let lines = terminal.all_lines();
+    for expected in ["red plain (ansi)", "red plain (styled)"] {
+        assert!(lines.iter().any(|line| line == expected), "{lines:?}");
+    }
+}
+
+#[test]
+fn styled_lines_keep_their_order_with_every_other_writer() {
+    use crate::StatusRow;
+    let (session, terminal) = open(SessionOptions::new("> ").output_budget(256));
+    let threads: Vec<_> = ["a", "b"]
+        .into_iter()
+        .map(|name| {
+            let mut out = session.writer();
+            let status = session.status();
+            std::thread::spawn(move || {
+                for i in 0..100 {
+                    writeln!(out, "{name}{i:03} ansi").unwrap();
+                    out.write_lines([Line::from(format!("{name}{i:03} styled"))])
+                        .unwrap();
+                    status.set(vec![StatusRow::Line(Line::from(format!("{name}{i}")))]);
+                    status
+                        .print_lines_and_set(
+                            [Line::from(format!("{name}{i:03} status"))],
+                            Vec::new(),
+                        )
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    session.finish_blocking(None).unwrap();
+    let lines = terminal.all_lines();
+    for name in ["a", "b"] {
+        let mine: Vec<&String> = lines.iter().filter(|line| line.starts_with(name)).collect();
+        let expected: Vec<String> = (0..100)
+            .flat_map(|i| ["ansi", "styled", "status"].map(|kind| format!("{name}{i:03} {kind}")))
+            .collect();
+        assert_eq!(mine, expected.iter().collect::<Vec<_>>(), "{name}");
+    }
+}
+
+#[test]
+fn a_partial_line_is_printed_before_styled_lines() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let mut out = session.writer();
+    write!(out, "abc").unwrap();
+    out.write_lines([Line::from("x")]).unwrap();
+    write!(out, "\nend\n").unwrap();
+    session.finish_blocking(None).unwrap();
+    let lines = terminal.all_lines();
+    let start = lines.iter().position(|line| line == "abc").unwrap();
+    assert_eq!(lines[start..start + 4], ["abc", "x", "", "end"]);
+}
+
+/// A span with a line break, ESC, a bidi override and a line separator.
+const HOSTILE: &str = "a\nb\x1b[31mc\u{202E}d\u{2028}e";
+
+#[test]
+fn a_styled_line_is_one_line_without_the_characters_never_shown() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let mut out = session.writer();
+    out.write_lines([styled_line(HOSTILE, "!")]).unwrap();
+    session.print_lines_and_set_status([styled_line(HOSTILE, "?")], Vec::new());
+    session.finish_blocking(None).unwrap();
+    let lines = terminal.all_lines();
+    for expected in ["ab[31mcde!", "ab[31mcde?"] {
+        assert_eq!(
+            lines.iter().filter(|line| *line == expected).count(),
+            1,
+            "{lines:?}"
+        );
+    }
+    // After the close: on stderr, plain and styled.
+    for (terminal, expected) in [
+        (false, "ab[31mcde!\n"),
+        (true, "\x1b[0;31mab[31mcde\x1b[0m!\n"),
+    ] {
+        let (session, _terminal) = open(SessionOptions::new("> "));
+        let stderr = capture_stderr(&session, terminal);
+        let mut out = session.writer();
+        session.finish_blocking(None).unwrap();
+        out.write_lines([styled_line(HOSTILE, "!")]).unwrap();
+        assert_eq!(text_of(&stderr), expected);
+    }
+    // Discarded on request.
+    let (session, _terminal) = open(SessionOptions::new("> ").after_close(AfterClose::Discard));
+    let mut out = session.writer();
+    session.finish_blocking(None).unwrap();
+    let error = out.write_lines([Line::from("late")]).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+}
+
+#[test]
+fn write_lines_waits_for_room_in_the_budget() {
+    let (session, terminal) = open(SessionOptions::new("> ").output_budget(0));
+    let release = hold_owner(&session);
+    let mut out = session.writer();
+    let (done, finished) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        // The first call is let in (nothing waits yet), the second one waits.
+        out.write_lines([Line::from("first")]).unwrap();
+        out.write_lines([Line::from("second")]).unwrap();
+        done.send(()).unwrap();
+    });
+    assert!(
+        finished.recv_timeout(Duration::from_millis(200)).is_err(),
+        "the writer did not wait"
+    );
+    release.send(()).unwrap();
+    finished
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the writer never resumed");
+    writer.join().unwrap();
+    session.finish_blocking(None).unwrap();
+    let lines = terminal.all_lines();
+    assert!(lines.contains(&"first".to_string()) && lines.contains(&"second".to_string()));
+}
+
+#[test]
+fn captured_styled_lines_are_unchanged() {
+    let line = styled_line(HOSTILE, "!");
+    let (mut writer, mut lines) = SessionWriter::capture();
+    writer.write_lines([line.clone()]).unwrap();
+    assert_eq!(lines.try_next().unwrap(), line);
+    let (status, mut updates) = crate::SessionStatus::capture();
+    status
+        .print_lines_and_set([line.clone()], Vec::new())
+        .unwrap();
+    assert_eq!(updates.try_next().unwrap().lines, [line]);
+}
+
+/// Completes the word after `lib ` with `chown`.
+struct OtherCommands;
+
+impl tilefab_input::Completer for OtherCommands {
+    fn complete(&self, line: &str, cursor: usize) -> tilefab_input::Completions {
+        let candidates = line[..cursor]
+            .strip_prefix("lib ")
+            .filter(|word| "chown".starts_with(word))
+            .map(|_| tilefab_input::Candidate::new("chown").append_space())
+            .into_iter()
+            .collect();
+        tilefab_input::Completions {
+            start: "lib ".len(),
+            candidates,
+        }
+    }
+}
+
+#[test]
+fn keys_before_and_after_set_completer_use_the_old_and_the_new_one() {
+    runtime().block_on(async {
+        let (mut session, terminal) = open(
+            SessionOptions::new("> ")
+                .completer(LibCommands)
+                .echo_submitted(false),
+        );
+        let control = session.control();
+        // All queued at once: the order of the queue decides.
+        type_text(&terminal, "lib ch");
+        terminal.push(key(KeyCode::Tab));
+        terminal.push(key(KeyCode::Enter));
+        control.set_completer(Some(Box::new(OtherCommands)));
+        type_text(&terminal, "lib ch");
+        terminal.push(key(KeyCode::Tab));
+        terminal.push(key(KeyCode::Enter));
+        control.set_completer(None);
+        type_text(&terminal, "lib ch");
+        terminal.push(key(KeyCode::Tab));
+        terminal.push(key(KeyCode::Enter));
+        for expected in ["lib check ", "lib chown ", "lib ch"] {
+            assert_eq!(
+                session.next_event().await.unwrap(),
+                SessionEvent::Line(expected.into())
+            );
+        }
+        session.finish(None).await.unwrap();
+    });
+}
+
+#[test]
+fn set_hinter_changes_the_hint_of_the_next_frame() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    type_text(&terminal, "x");
+    wait_until("the typed text", || prompt_row(&terminal) == "> x");
+    session.set_hinter(Some(Box::new(Fixed)));
+    wait_until("the new hint", || prompt_row(&terminal) == "> x!");
+    session.control().set_hinter(None);
+    wait_until("no hint", || prompt_row(&terminal) == "> x");
+    session.finish_blocking(None).unwrap();
+}
+
+#[test]
+fn a_prompt_set_after_a_write_is_never_drawn_before_it() {
+    let (session, terminal) = open(SessionOptions::new("> "));
+    let mut out = session.writer();
+    let control = session.control();
+    let worker = std::thread::spawn(move || {
+        for i in 0..200 {
+            writeln!(out, "marker {i}").unwrap();
+            control.set_prompt(Line::from(format!("p{i}> ")));
+        }
+    });
+    let start = Instant::now();
+    loop {
+        // One snapshot: the history, the screen, and the prompt on its last row.
+        let lines = terminal.all_lines();
+        let prompt = lines.last().cloned().unwrap_or_default();
+        if let Some(i) = prompt
+            .strip_prefix('p')
+            .and_then(|rest| rest.split_once('>'))
+            .and_then(|(i, _)| i.parse::<usize>().ok())
+        {
+            assert!(
+                lines.contains(&format!("marker {i}")),
+                "prompt p{i} drawn before its write"
+            );
+            if i == 199 {
+                break;
+            }
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    worker.join().unwrap();
+    session.finish_blocking(None).unwrap();
+}
+
+#[test]
+fn add_history_from_a_handle_reaches_the_history_navigation() {
+    let options = SessionOptions::new("> ").editor(EditorConfig::default().auto_history(false));
+    let (session, terminal) = open(options);
+    let control = session.control();
+    std::thread::spawn(move || control.add_history("deploy --all"))
+        .join()
+        .unwrap();
+    terminal.push(key(KeyCode::Up));
+    wait_until("the recalled entry", || {
+        prompt_row(&terminal) == "> deploy --all"
+    });
+    session.finish_blocking(None).unwrap();
+}
+
+#[test]
+fn a_control_handle_outliving_its_session_queues_nothing() {
+    let (session, _terminal) = open(SessionOptions::new("> "));
+    let shared = Arc::clone(session.shared());
+    let control = session.control();
+    assert!(control.is_open());
+    session.finish_blocking(None).unwrap();
+    assert!(!control.is_open());
+    control.set_prompt(Line::from("late> "));
+    control.set_completer(Some(Box::new(LibCommands)));
+    control.set_hinter(None);
+    control.add_history("late");
+    control.clear_screen();
+    assert!(shared.lock().items.is_empty());
+    drop(control);
+}
+
+#[test]
+fn control_is_closed_from_the_start_of_finish() {
+    let (session, _terminal) = open(SessionOptions::new("> "));
+    let control = session.control();
+    // The owner thread is held: `finish` is requested but not served yet.
+    let release = hold_owner(&session);
+    let shared = Arc::clone(session.shared());
+    let finishing = std::thread::spawn(move || session.finish_blocking(None));
+    wait_until("finish requested", || shared.lock().finish_requested);
+    assert!(!control.is_open());
+    control.set_prompt(Line::from("late> "));
+    assert!(shared.lock().items.is_empty());
+    release.send(()).unwrap();
+    finishing.join().unwrap().unwrap();
+}
+
+#[test]
+fn try_write_is_refused_while_the_terminal_lags_then_accepted() {
+    let (session, terminal) = open(SessionOptions::new("> ").output_budget(10));
+    let release = hold_owner(&session);
+    let mut out = session.writer();
+    out.try_write(b"0123456789ab\n").unwrap();
+    // Over the budget: `write` would wait, `try_write` is refused, the partial line kept.
+    out.try_write(b"part").unwrap();
+    let error = out.try_write(b"ial\nmore").unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    let error = out.try_write_lines([Line::from("styled")]).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    release.send(()).unwrap();
+    wait_until("room in the budget", || out.try_write(b"\nafter\n").is_ok());
+    session.finish_blocking(None).unwrap();
+    let lines = terminal.all_lines();
+    for expected in ["0123456789ab", "part", "after"] {
+        assert!(lines.iter().any(|line| line == expected), "{lines:?}");
+    }
+    for refused in ["partial", "more", "styled"] {
+        assert!(!lines.iter().any(|line| line == refused), "{lines:?}");
+    }
+}
+
+#[test]
+fn try_write_after_the_close_goes_to_stderr() {
+    let (session, _terminal) = open(SessionOptions::new("> "));
+    let stderr = capture_stderr(&session, false);
+    let mut out = session.writer();
+    session.finish_blocking(None).unwrap();
+    out.try_write(b"late\n").unwrap();
+    out.try_write_lines([Line::from("styled")]).unwrap();
+    assert_eq!(text_of(&stderr), "late\nstyled\n");
+}
+
+#[test]
+fn try_write_on_the_owner_thread_is_never_refused() {
+    let (session, terminal) = open(SessionOptions::new("> ").output_budget(0));
+    let mut out = session.writer();
+    let (done, finished) = std::sync::mpsc::channel();
+    session.shared().push(Item::Run(Box::new(move || {
+        // Far over the budget, nothing drawn meanwhile.
+        let refused = (0..100)
+            .filter(|i| out.try_write(format!("owner {i}\n").as_bytes()).is_err())
+            .count();
+        done.send(refused).unwrap();
+    })));
+    assert_eq!(finished.recv_timeout(Duration::from_secs(10)).unwrap(), 0);
+    session.finish_blocking(None).unwrap();
+    assert!(terminal.all_lines().contains(&"owner 99".to_string()));
+}

@@ -4,6 +4,8 @@
 //! [`Session::open`] takes the terminal over; [`Session::writer`] gives cloneable
 //! [`SessionWriter`]s (an `io::Write` for `writeln!`, a logger, any task) and
 //! [`Session::status`] a cloneable [`SessionStatus`] for the status rows;
+//! [`Session::control`] a cloneable [`SessionControl`] for the prompt line (the prompt, the
+//! completer, the hinter, the history);
 //! [`Session::next_event`] waits for the next [`SessionEvent`] (a submitted line, a resize,
 //! Ctrl+C, Ctrl+D); [`Session::finish`] prints what is left and gives the terminal back.
 //!
@@ -14,6 +16,7 @@
 // The entire public API is documented; the lint catches omissions.
 #![warn(missing_docs)]
 
+mod control;
 mod options;
 mod owner;
 mod session;
@@ -28,6 +31,7 @@ mod writer;
 #[cfg(test)]
 mod tests;
 
+pub use control::SessionControl;
 pub use options::{AfterClose, DEFAULT_OUTPUT_BUDGET, SessionEvent, SessionOptions};
 pub use session::Session;
 #[cfg(feature = "signals")]
@@ -52,4 +56,6 @@ const _: () = {
     assert_send_sync::<StatusRow>();
     assert_send_sync::<SessionStatus>();
     assert_static::<SessionStatus>();
+    assert_send_sync::<SessionControl>();
+    assert_static::<SessionControl>();
 };

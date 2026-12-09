@@ -9,13 +9,14 @@ use std::time::Duration;
 use crossterm::event::{self, Event, KeyEventKind};
 use tilefab_core::layout::Size;
 use tilefab_core::text::Line;
-use tilefab_input::LineEditor;
+use tilefab_input::{Completer, Hinter, LineEditor};
 use tilefab_term::{DefaultTerminal, Terminal, TerminalOptions, Viewport, init_with_options};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::control::SessionControl;
 use crate::options::{HinterChoice, SessionEvent, SessionOptions};
 use crate::owner::{Owner, Screen};
-use crate::shared::{Finish, Item, Shared, WriterState, broken_pipe, panicked};
+use crate::shared::{Finish, Item, Lines, Shared, WriterState, broken_pipe, panicked};
 use crate::status::{SessionStatus, StatusRow};
 use crate::writer::SessionWriter;
 
@@ -249,14 +250,14 @@ impl Session {
     /// queued. With [`EditorConfig::auto_history`](tilefab_input::EditorConfig::auto_history)
     /// turned off, the application records the lines it wants this way.
     pub fn add_history(&self, line: &str) {
-        self.shared.push(Item::History(line.to_string()));
+        self.control().add_history(line);
     }
 
     /// Clear the screen and put the prompt on the top row, once the output queued before
     /// this call has been printed (see `Terminal::clear_screen`). The terminal history is
     /// kept.
     pub fn clear_screen(&self) {
-        self.shared.push(Item::ClearScreen);
+        self.control().clear_screen();
     }
 
     /// Replace the status rows drawn between the output and the prompt (none by default),
@@ -280,6 +281,16 @@ impl Session {
         let _ = self.status().print_and_set(text, rows);
     }
 
+    /// [`print_and_set_status`](Self::print_and_set_status), with lines already styled:
+    /// nothing is decoded, each item is one line (see [`SessionWriter::write_lines`]).
+    pub fn print_lines_and_set_status<I>(&self, lines: I, rows: Vec<StatusRow>)
+    where
+        I: IntoIterator<Item = Line<'static>>,
+    {
+        // Only fails once the session is closed, which this session is not.
+        let _ = self.status().print_lines_and_set(lines, rows);
+    }
+
     /// A handle on the status rows of this session, to update them from any thread or task
     /// (see [`SessionStatus`]).
     #[must_use]
@@ -301,7 +312,27 @@ impl Session {
 
     /// Replace the prompt from the next frame on.
     pub fn set_prompt(&self, prompt: Line<'static>) {
-        self.shared.push(Item::Prompt(prompt));
+        self.control().set_prompt(prompt);
+    }
+
+    /// Replace the completer of the line editor, from the next key on (see
+    /// [`SessionControl::set_completer`]).
+    pub fn set_completer(&self, completer: Option<Box<dyn Completer>>) {
+        self.control().set_completer(completer);
+    }
+
+    /// Replace the hinter of the line editor, from the next frame on (see
+    /// [`SessionControl::set_hinter`]).
+    pub fn set_hinter(&self, hinter: Option<Box<dyn Hinter>>) {
+        self.control().set_hinter(hinter);
+    }
+
+    /// A handle controlling the prompt line of this session from any thread or task: the
+    /// prompt, the completer, the hinter, the history and the screen (see
+    /// [`SessionControl`]).
+    #[must_use]
+    pub fn control(&self) -> SessionControl {
+        SessionControl::new(Arc::clone(&self.shared))
     }
 
     /// Orderly shutdown, on the owner thread: stop the keyboard thread; print everything
@@ -341,11 +372,15 @@ impl Session {
 
     fn request_finish(&self, message: Option<&str>) {
         let mut state = self.shared.lock();
+        // The `SessionControl`s stop taking changes from now on.
+        state.finish_requested = true;
         if state.writers == WriterState::Closed {
             // The session already ended (it failed): the message goes where late output goes.
             drop(state);
             if let Some(message) = message {
-                let _ = self.shared.write_after_close(&[message.to_string()]);
+                let _ = self
+                    .shared
+                    .write_after_close(Lines::Ansi(vec![message.to_string()]));
             }
             return;
         }

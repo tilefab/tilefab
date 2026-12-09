@@ -10,6 +10,8 @@ use tilefab_core::text::Line;
 #[cfg(feature = "widget")]
 use tilefab_core::widget::Widget;
 
+use crate::shared::Lines;
+
 /// One row of the status area of a [`Session`](crate::Session): live information (a task
 /// and its progress, a counter) drawn between the output and the prompt, and redrawn at every
 /// frame. Set them with [`Session::set_status`](crate::Session::set_status), or from any thread
@@ -107,7 +109,22 @@ impl SessionStatus {
     ///
     /// The errors of a `SessionWriter` write after the session closed (rule 4).
     pub fn print_and_set(&self, text: &str, rows: Vec<StatusRow>) -> io::Result<()> {
-        self.shared.print_and_set_status(split_lines(text), rows)
+        self.shared
+            .print_and_set_status(Lines::Ansi(split_lines(text)), rows)
+    }
+
+    /// [`print_and_set`](Self::print_and_set), with lines already styled: nothing is decoded,
+    /// each item is one line (see [`SessionWriter::write_lines`](crate::SessionWriter::write_lines)).
+    ///
+    /// # Errors
+    ///
+    /// The errors of a `SessionWriter` write after the session closed (rule 4).
+    pub fn print_lines_and_set<I>(&self, lines: I, rows: Vec<StatusRow>) -> io::Result<()>
+    where
+        I: IntoIterator<Item = Line<'static>>,
+    {
+        self.shared
+            .print_and_set_status(Lines::Styled(lines.into_iter().collect()), rows)
     }
 
     /// Remove every status row; the same as `set(Vec::new())`.
