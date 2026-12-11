@@ -215,6 +215,39 @@ pub enum AfterClose {
     Discard,
 }
 
+/// A line typed as a secret ([`SessionEvent::Secret`]). Its `Debug` output does not show it,
+/// so that logging an event cannot leak it: read it with [`expose`](Self::expose) or
+/// [`into_string`](Self::into_string).
+///
+/// tilefab does not wipe the memory that held it: the line editor's buffer and this value
+/// are freed as any `String` is.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub(crate) fn new(text: String) -> Self {
+        Self(text)
+    }
+
+    /// The text typed.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+
+    /// The text typed, as an owned `String`.
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
+}
+
 /// What the user did, in application terms: what [`Session::next_event`] returns.
 ///
 /// [`Session::next_event`]: crate::Session::next_event
@@ -240,6 +273,17 @@ pub enum SessionEvent {
     },
     /// Ctrl+D on an empty line.
     Eof,
+    /// Enter on the secret asked by [`SessionControl::ask_secret`]: its text (possibly empty).
+    /// The prompt line is back to normal.
+    ///
+    /// [`SessionControl::ask_secret`]: crate::SessionControl::ask_secret
+    Secret(Secret),
+    /// The secret asked by [`SessionControl::ask_secret`] was abandoned: Ctrl+C, Ctrl+D on an
+    /// empty line, or [`SessionControl::cancel_secret`]. The prompt line is back to normal.
+    ///
+    /// [`SessionControl::ask_secret`]: crate::SessionControl::ask_secret
+    /// [`SessionControl::cancel_secret`]: crate::SessionControl::cancel_secret
+    SecretCancelled,
     /// A termination signal: the application should [`finish`](crate::Session::finish) and
     /// exit with [`signal.exit_code()`](Signal::exit_code). The session keeps running until
     /// then.

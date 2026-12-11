@@ -27,7 +27,7 @@ mod test_dir;
 mod undo;
 
 pub use completion::{Candidate, Completer, Completions};
-pub use editor::{EditorConfig, EditorEvent, LineEditor};
+pub use editor::{EditorConfig, EditorEvent, LineEditor, Mask};
 pub use hint::{Hinter, HistoryHinter};
 pub use history::History;
 pub use keymap::{Command, KeyBinding, Keymap};

@@ -9,6 +9,19 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `tilefab-session`: reading a secret (a password, a token) on the prompt line.
+  `SessionControl::ask_secret(prompt, mask)` (and `Session::ask_secret`) reads the next line
+  masked; the answer is `SessionEvent::Secret`, whose `Secret` value hides its text in `Debug`
+  (`expose`, `into_string`), or `SessionEvent::SecretCancelled` on Ctrl+C, Ctrl+D on an empty
+  secret, or `SessionControl::cancel_secret`. The echo prints the prompt alone; the line the
+  user was typing before comes back afterwards. `Secret` is re-exported by `tilefab`.
+- `tilefab-input`: `LineEditor::set_mask` and `Mask` (`Char`, `Hidden`): a secret line is
+  drawn masked, gets no hint nor completion, reaches neither the history, nor the kill ring,
+  nor the undo stack, and is left out of the `Debug` output; Ctrl+C always clears it without
+  handing its text over. Re-exported by `tilefab`.
+
 ## [tilefab 0.1.4] - 2026-12-09
 
 `tilefab-input` 0.1.5, `tilefab-session` 0.1.7 and `tilefab` 0.1.4. The other crates are

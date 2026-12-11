@@ -9,7 +9,7 @@ use std::time::Duration;
 use crossterm::event::{self, Event, KeyEventKind};
 use tilefab_core::layout::Size;
 use tilefab_core::text::Line;
-use tilefab_input::{Completer, Hinter, LineEditor};
+use tilefab_input::{Completer, Hinter, LineEditor, Mask};
 use tilefab_term::{DefaultTerminal, Terminal, TerminalOptions, Viewport, init_with_options};
 use tokio::sync::{mpsc, oneshot};
 
@@ -325,6 +325,16 @@ impl Session {
     /// [`SessionControl::set_hinter`]).
     pub fn set_hinter(&self, hinter: Option<Box<dyn Hinter>>) {
         self.control().set_hinter(hinter);
+    }
+
+    /// Read the next line as a secret (see [`SessionControl::ask_secret`]).
+    pub fn ask_secret(&self, prompt: Line<'static>, mask: Mask) {
+        self.control().ask_secret(prompt, mask);
+    }
+
+    /// Abandon the secret being read, if any (see [`SessionControl::cancel_secret`]).
+    pub fn cancel_secret(&self) {
+        self.control().cancel_secret();
     }
 
     /// A handle controlling the prompt line of this session from any thread or task: the

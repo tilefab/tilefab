@@ -12,11 +12,11 @@ use tilefab_core::convert::saturating_u16;
 use tilefab_core::layout::{Rect, Size};
 use tilefab_core::text::{Line, Span};
 use tilefab_core::wrap::wrap_lines;
-use tilefab_input::{EditorEvent, LineEditor};
+use tilefab_input::{EditorEvent, LineEditor, Mask};
 use tilefab_term::Terminal;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::options::SessionEvent;
+use crate::options::{Secret, SessionEvent};
 use crate::shared::{Finish, Item, Lines, Shared, WriterState, copy_error, panicked};
 use crate::status::{self, StatusRow};
 
@@ -82,6 +82,14 @@ impl Entry {
     }
 }
 
+/// A secret being read (`SessionControl::ask_secret`).
+struct SecretPrompt {
+    /// The prompt shown instead of the normal one.
+    prompt: Line<'static>,
+    /// What the user was typing before, put back afterwards.
+    draft: String,
+}
+
 pub(crate) struct Owner<S: Screen> {
     pub shared: Arc<Shared>,
     pub screen: S,
@@ -99,6 +107,8 @@ pub(crate) struct Owner<S: Screen> {
     pub status_tick: std::time::Duration,
     /// The first error of the session, reported by `next_event` and `finish`.
     error: Option<io::Error>,
+    /// Set while a secret is read.
+    secret: Option<SecretPrompt>,
 }
 
 impl<S: Screen> Owner<S> {
@@ -123,6 +133,7 @@ impl<S: Screen> Owner<S> {
             status: Vec::new(),
             status_tick: std::time::Duration::from_millis(100),
             error: None,
+            secret: None,
         }
     }
 
@@ -214,6 +225,14 @@ impl<S: Screen> Owner<S> {
                 Item::Prompt(prompt) => self.prompt = prompt,
                 Item::Completer(completer) => self.editor.set_completer(completer),
                 Item::Hinter(hinter) => self.editor.set_hinter(hinter),
+                Item::AskSecret { prompt, mask } => self.ask_secret(prompt, mask),
+                Item::CancelSecret => {
+                    if self.secret.is_some() {
+                        self.editor.set_value("");
+                        self.end_secret();
+                        self.send(SessionEvent::SecretCancelled);
+                    }
+                }
                 Item::Status { rows, lines, bytes } => {
                     if !lines.is_empty() {
                         self.queue_lines(lines, bytes);
@@ -233,8 +252,64 @@ impl<S: Screen> Owner<S> {
         }
     }
 
+    /// Start reading a secret, or change the prompt and the mask of the one being read.
+    fn ask_secret(&mut self, prompt: Line<'static>, mask: Mask) {
+        if let Some(secret) = &mut self.secret {
+            secret.prompt = prompt;
+        } else {
+            let draft = self.editor.value().to_string();
+            self.editor.set_value("");
+            self.secret = Some(SecretPrompt { prompt, draft });
+        }
+        self.editor.set_mask(Some(mask));
+    }
+
+    /// Back to the normal line, with the draft; returns the prompt of the secret.
+    fn end_secret(&mut self) -> Option<Line<'static>> {
+        let secret = self.secret.take()?;
+        self.editor.set_mask(None);
+        self.editor.set_value(&secret.draft);
+        Some(secret.prompt)
+    }
+
+    /// What the editor reported for a key or a paste while a secret is read: never echoed
+    /// nor recorded.
+    fn secret_event(&mut self, event: EditorEvent) {
+        match event {
+            EditorEvent::Submit(line) => {
+                let prompt = self.end_secret();
+                if self.echo
+                    && let Some(prompt) = prompt
+                {
+                    self.queue_rows(vec![prompt], 0);
+                }
+                self.send(SessionEvent::Secret(Secret::new(line)));
+            }
+            EditorEvent::Interrupt { .. } => {
+                let prompt = self.end_secret();
+                if self.echo
+                    && let Some(mut echo) = prompt
+                {
+                    echo.spans.push(Span::raw("^C"));
+                    self.queue_rows(vec![echo], 0);
+                }
+                self.send(SessionEvent::SecretCancelled);
+            }
+            EditorEvent::Eof => {
+                let _ = self.end_secret();
+                self.send(SessionEvent::SecretCancelled);
+            }
+            EditorEvent::ClearScreen => self.entries.push_back(Entry::clear()),
+            _ => {}
+        }
+    }
+
     /// What the editor reported for a key or a paste.
     fn editor_event(&mut self, event: EditorEvent) {
+        if self.secret.is_some() {
+            self.secret_event(event);
+            return;
+        }
         match event {
             EditorEvent::Submit(line) => {
                 // Recorded by the editor (`auto_history`): its file may have failed.
@@ -361,7 +436,11 @@ impl<S: Screen> Owner<S> {
     }
 
     fn draw(&mut self) -> io::Result<()> {
-        let (editor, prompt, rows) = (&mut self.editor, &self.prompt, &self.status);
+        let prompt = self
+            .secret
+            .as_ref()
+            .map_or(&self.prompt, |secret| &secret.prompt);
+        let (editor, rows) = (&mut self.editor, &self.status);
         let screen_rows = self.shared.size().height;
         self.screen.terminal().draw(|frame| {
             let area = frame.area();

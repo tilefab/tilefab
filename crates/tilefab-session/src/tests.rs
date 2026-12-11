@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tilefab_core::layout::Size;
 use tilefab_core::text::Line;
-use tilefab_input::EditorConfig;
+use tilefab_input::{EditorConfig, Mask};
 
 use crate::shared::{Item, LateSink};
 use crate::{AfterClose, Session, SessionEvent, SessionOptions, SessionWriter, SimulatedTerminal};
@@ -1278,4 +1278,114 @@ fn try_write_on_the_owner_thread_is_never_refused() {
     assert_eq!(finished.recv_timeout(Duration::from_secs(10)).unwrap(), 0);
     session.finish_blocking(None).unwrap();
     assert!(terminal.all_lines().contains(&"owner 99".to_string()));
+}
+
+#[test]
+fn a_secret_is_masked_never_echoed_nor_recorded_and_the_draft_comes_back() {
+    runtime().block_on(async {
+        let (mut session, terminal) = open(SessionOptions::new("> "));
+        type_text(&terminal, "status");
+        terminal.push(key(KeyCode::Enter));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::Line("status".into())
+        );
+        // Typed before the request: the normal line keeps it.
+        type_text(&terminal, "run deploy");
+        session.ask_secret(Line::from("token: "), Mask::Char('*'));
+        type_text(&terminal, "hunter2");
+        wait_until("the masked secret", || {
+            prompt_row(&terminal) == "token: *******"
+        });
+        terminal.push(key(KeyCode::Enter));
+        let event = session.next_event().await.unwrap();
+        assert!(!format!("{event:?}").contains("hunter2"), "{event:?}");
+        let SessionEvent::Secret(secret) = event else {
+            panic!("expected a secret, got {event:?}");
+        };
+        assert_eq!(secret.expose(), "hunter2");
+        wait_until("the draft", || prompt_row(&terminal) == "> run deploy");
+        // The history holds the line before, never the secret.
+        terminal.push(ctrl('u'));
+        terminal.push(key(KeyCode::Up));
+        wait_until("the recalled entry", || prompt_row(&terminal) == "> status");
+        session.finish(None).await.unwrap();
+        let lines = terminal.all_lines();
+        assert!(lines.iter().any(|line| line == "token:"), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|line| !line.contains("hunter2") && !line.contains('*')),
+            "{lines:?}"
+        );
+    });
+}
+
+#[test]
+fn a_secret_is_abandoned_by_ctrl_c_ctrl_d_or_the_application() {
+    runtime().block_on(async {
+        let (mut session, terminal) = open(SessionOptions::new("> "));
+        type_text(&terminal, "draft");
+        session.ask_secret(Line::from("password: "), Mask::Hidden);
+        type_text(&terminal, "hunter2");
+        wait_until("the hidden secret", || prompt_row(&terminal) == "password:");
+        terminal.push(ctrl('c'));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::SecretCancelled
+        );
+        wait_until("the draft", || prompt_row(&terminal) == "> draft");
+
+        // Ctrl+D on an empty secret: abandoned, not the end of the input.
+        session.ask_secret(Line::from("password: "), Mask::Hidden);
+        terminal.push(ctrl('d'));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::SecretCancelled
+        );
+
+        // By the application; a second request only changes the prompt.
+        session.ask_secret(Line::from("password: "), Mask::Hidden);
+        session.ask_secret(Line::from("passphrase: "), Mask::default());
+        type_text(&terminal, "abc");
+        wait_until("the new prompt", || {
+            prompt_row(&terminal) == "passphrase: ***"
+        });
+        session.cancel_secret();
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::SecretCancelled
+        );
+        wait_until("the draft", || prompt_row(&terminal) == "> draft");
+        // Nothing to cancel: nothing happens, the next event is the next line.
+        session.cancel_secret();
+        terminal.push(key(KeyCode::Enter));
+        assert_eq!(
+            session.next_event().await.unwrap(),
+            SessionEvent::Line("draft".into())
+        );
+        session.finish(None).await.unwrap();
+        let lines = terminal.all_lines();
+        assert!(lines.iter().any(|line| line == "password: ^C"), "{lines:?}");
+        assert!(
+            lines.iter().all(|line| !line.contains("hunter2")),
+            "{lines:?}"
+        );
+    });
+}
+
+#[test]
+fn set_prompt_during_a_secret_changes_the_normal_prompt() {
+    runtime().block_on(async {
+        let (mut session, terminal) = open(SessionOptions::new("> "));
+        session.ask_secret(Line::from("token: "), Mask::default());
+        session.set_prompt(Line::from("$ "));
+        type_text(&terminal, "x");
+        wait_until("the secret prompt", || prompt_row(&terminal) == "token: *");
+        terminal.push(key(KeyCode::Enter));
+        let event = session.next_event().await.unwrap();
+        assert!(matches!(&event, SessionEvent::Secret(s) if s.expose() == "x"));
+        wait_until("the new prompt", || prompt_row(&terminal) == "$");
+        session.finish(None).await.unwrap();
+    });
 }

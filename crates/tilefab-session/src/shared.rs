@@ -14,7 +14,7 @@ use std::thread::ThreadId;
 use crossterm::event::KeyEvent;
 use tilefab_core::layout::Size;
 use tilefab_core::text::Line;
-use tilefab_input::{Completer, Hinter};
+use tilefab_input::{Completer, Hinter, Mask};
 
 use crate::options::AfterClose;
 use crate::status::StatusRow;
@@ -86,6 +86,13 @@ pub(crate) enum Item {
     Completer(Option<Box<dyn Completer>>),
     /// A new hinter for the line editor (`SessionControl::set_hinter`).
     Hinter(Option<Box<dyn Hinter>>),
+    /// Read the next line as a secret (`SessionControl::ask_secret`).
+    AskSecret {
+        prompt: Line<'static>,
+        mask: Mask,
+    },
+    /// Abandon the secret being read, if any (`SessionControl::cancel_secret`).
+    CancelSecret,
     /// New status rows, after `lines` (printed in the same frame), and the bytes these
     /// lines count in the budget.
     Status {

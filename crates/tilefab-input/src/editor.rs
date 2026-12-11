@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use crossterm::event::KeyEvent;
 use tilefab_core::{Buffer, Line, Position, Rect};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::buffer::{self, LineBuffer};
 use crate::completion::{self, Completer, Menu};
@@ -150,6 +151,42 @@ impl Default for EditorConfig {
     }
 }
 
+/// How the editor shows a secret line (see [`LineEditor::set_mask`]).
+///
+/// New variants may come in minor versions: `match` on it needs a `_` arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Mask {
+    /// One `char` per grapheme typed, for instance `'*'`. A character that is not one column
+    /// wide, or that tilefab never shows ([`is_forbidden`](tilefab_core::is_forbidden)), is
+    /// drawn as `*`.
+    Char(char),
+    /// Nothing at all: the cursor stays after the prompt, as `sudo` and `ssh` do.
+    Hidden,
+}
+
+impl Default for Mask {
+    /// `Mask::Char('*')`.
+    fn default() -> Self {
+        Self::Char('*')
+    }
+}
+
+impl Mask {
+    /// The character drawn for each grapheme, `None` for [`Mask::Hidden`].
+    fn symbol(self) -> Option<char> {
+        match self {
+            Self::Char(c) => {
+                let mut bytes = [0; 4];
+                let shown = !tilefab_core::is_forbidden(c)
+                    && tilefab_core::grapheme_width(c.encode_utf8(&mut bytes)) == 1;
+                Some(if shown { c } else { '*' })
+            }
+            Self::Hidden => None,
+        }
+    }
+}
+
 /// What the application must do after a key or a paste.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
@@ -250,6 +287,8 @@ pub struct LineEditor {
     /// The hint drawn by `render`, computed again only when the line or the history changed.
     hint_cache: HintCache,
     mode: Mode,
+    /// Set while the line is a secret: see [`LineEditor::set_mask`].
+    mask: Option<Mask>,
 }
 
 /// The last hint computed for `render`: a frame that does not change the line asks nothing
@@ -266,9 +305,15 @@ struct HintCache {
 
 impl std::fmt::Debug for LineEditor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A secret line is never shown, not even its length.
+        let (value, cursor) = match self.mask {
+            None => (self.buffer.value(), self.buffer.cursor()),
+            Some(_) => ("<secret>", 0),
+        };
         f.debug_struct("LineEditor")
-            .field("value", &self.buffer.value())
-            .field("cursor", &self.buffer.cursor())
+            .field("value", &value)
+            .field("cursor", &cursor)
+            .field("mask", &self.mask)
             .field("history_len", &self.history.len())
             .field("navigation", &self.navigation)
             .field("mode", &self.mode)
@@ -296,6 +341,7 @@ impl LineEditor {
             hint_dismissed: false,
             hint_cache: HintCache::default(),
             mode: Mode::Normal,
+            mask: None,
         }
     }
 
@@ -392,6 +438,68 @@ impl LineEditor {
     pub fn set_hinter(&mut self, hinter: Option<Box<dyn Hinter>>) {
         self.hinter = hinter;
         self.hint_cache.valid = false;
+    }
+
+    /// Edit a secret (a password, a token) from now on (`Some`), or a normal line again
+    /// (`None`). The line keeps its text: the application usually clears it first, and
+    /// restores what the user was typing afterwards.
+    ///
+    /// While a mask is set:
+    ///
+    /// - the line is drawn masked (see [`Mask`]), the cursor as far as the mask shows it;
+    /// - no hint is shown, Tab completes nothing, and the history is neither searched, nor
+    ///   browsed, nor recorded (whatever [`EditorConfig::auto_history`] says);
+    /// - the kill ring and the undo stack get nothing from it: Yank, undo and redo do
+    ///   nothing, and the commands that kill text delete it;
+    /// - word commands act up to the start or the end of the line, so that the cursor does
+    ///   not tell where the spaces are; transposing and changing case do nothing;
+    /// - Ctrl+C always clears the line, and its [`EditorEvent::Interrupt`] carries no text;
+    /// - the `Debug` output shows neither the text nor the cursor.
+    ///
+    /// Setting a mask closes a search or the completion menu (the line keeps the text they
+    /// showed) and leaves the history. Changing the mask clears the undo stack.
+    ///
+    /// ```
+    /// use tilefab_input::{EditorConfig, EditorEvent, LineEditor, Mask};
+    /// use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    /// use tilefab_core::buffer::Buffer;
+    /// use tilefab_core::layout::Rect;
+    /// use tilefab_core::text::Line;
+    ///
+    /// let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    /// let mut editor = LineEditor::new(EditorConfig::default());
+    /// editor.set_mask(Some(Mask::Char('*')));
+    /// for c in "s3cr3t".chars() {
+    ///     let _ = editor.handle_key(key(KeyCode::Char(c)));
+    /// }
+    /// let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));
+    /// let _ = editor.render(buf.area(), &mut buf, &Line::from("token: "));
+    /// assert_eq!(buf.lines()[0].trim_end(), "token: ******");
+    /// let line = editor.handle_key(key(KeyCode::Enter));
+    /// assert_eq!(line, EditorEvent::Submit("s3cr3t".to_string()));
+    /// assert!(editor.history().is_empty());
+    /// editor.set_mask(None);
+    /// ```
+    pub fn set_mask(&mut self, mask: Option<Mask>) {
+        if mask.is_some() {
+            match std::mem::replace(&mut self.mode, Mode::Normal) {
+                Mode::Normal => {}
+                Mode::Search(search) => self.leave_search(search),
+                Mode::Menu(menu) => self.close_menu(menu),
+            }
+            self.navigation = None;
+        }
+        if mask != self.mask {
+            self.undo.clear();
+        }
+        self.last = Last::Other;
+        self.mask = mask;
+    }
+
+    /// The mask set by [`set_mask`](Self::set_mask), if the line is a secret.
+    #[must_use]
+    pub fn mask(&self) -> Option<Mask> {
+        self.mask
     }
 
     /// The history of submitted lines.
@@ -541,9 +649,25 @@ impl LineEditor {
             ),
             Mode::Normal | Mode::Menu(_) => (render::Prompt::Line(prompt), None),
         };
+        // A secret is drawn as its mask: one symbol per grapheme, or nothing.
+        let masked = self.mask.map(|mask| {
+            let graphemes = self.buffer.cursor_graphemes();
+            match mask.symbol() {
+                Some(symbol) => {
+                    let count = self.buffer.value().graphemes(true).count();
+                    let text: String = std::iter::repeat_n(symbol, count).collect();
+                    (text, graphemes * symbol.len_utf8())
+                }
+                None => (String::new(), 0),
+            }
+        });
+        let (text, cursor) = match &masked {
+            Some((text, cursor)) => (text.as_str(), *cursor),
+            None => (self.buffer.value(), self.buffer.cursor()),
+        };
         let view = LineView {
-            text: self.buffer.value(),
-            cursor: self.buffer.cursor(),
+            text,
+            cursor,
             hint,
             highlight,
         };
@@ -571,6 +695,7 @@ impl LineEditor {
             self.undo.close_group();
         }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
+            Mode::Normal if self.mask.is_some() => self.secret_command(command, last),
             Mode::Normal => self.edit_command(command, last),
             Mode::Search(search) => self.search_command(search, command, last),
             Mode::Menu(menu) => self.menu_command(menu, command, last),
@@ -782,6 +907,55 @@ impl LineEditor {
         EditorEvent::Changed
     }
 
+    /// Run `command` on a secret line (see [`set_mask`](Self::set_mask)): the commands that
+    /// would reveal it, keep it or reach the history do nothing, word commands act up to the
+    /// start or the end of the line.
+    fn secret_command(&mut self, command: Command, last: Last) -> EditorEvent {
+        let cursor = self.buffer.cursor();
+        let len = self.buffer.value().len();
+        match command {
+            Command::InsertChar(_)
+            | Command::MoveLeft
+            | Command::MoveRight
+            | Command::MoveStart
+            | Command::MoveEnd
+            | Command::DeleteLeft
+            | Command::DeleteRight
+            | Command::DeleteRightOrEof
+            | Command::Submit
+            | Command::Interrupt
+            | Command::ClearScreen => self.edit_command(command, last),
+            Command::MoveWordLeft => self.move_to(0),
+            Command::MoveWordRight => self.move_to(len),
+            Command::KillWordLeft | Command::KillBigWordLeft | Command::KillToStart => {
+                self.delete(0..cursor)
+            }
+            Command::KillWordRight | Command::KillToEnd => self.delete(cursor..len),
+            Command::KillLine => self.delete(0..len),
+            Command::Yank
+            | Command::YankPop
+            | Command::TransposeChars
+            | Command::TransposeWords
+            | Command::UpcaseWord
+            | Command::DowncaseWord
+            | Command::CapitalizeWord
+            | Command::Undo
+            | Command::Redo
+            | Command::HistoryPrevious
+            | Command::HistoryNext
+            | Command::HistoryPreviousAll
+            | Command::HistoryNextAll
+            | Command::HistoryFirst
+            | Command::HistoryLast
+            | Command::Cancel
+            | Command::ReverseSearch
+            | Command::ForwardSearch
+            | Command::Abort
+            | Command::Complete
+            | Command::CompletePrevious => EditorEvent::Ignored,
+        }
+    }
+
     /// Run an editing `command` in normal mode; `last` is the previous command.
     fn edit_command(&mut self, command: Command, last: Last) -> EditorEvent {
         let text = self.buffer.value();
@@ -875,6 +1049,7 @@ impl LineEditor {
     fn hint_allowed(&self) -> bool {
         let text = self.buffer.value();
         self.config.hints
+            && self.mask.is_none()
             && matches!(self.mode, Mode::Normal)
             && !self.hint_dismissed
             && !text.is_empty()
@@ -1012,7 +1187,10 @@ impl LineEditor {
     /// After an edit: record it for undo if the text changed, and say what changed.
     fn finish_edit(&mut self, before: Snapshot, step: Step) -> EditorEvent {
         if self.buffer.value() != before.value {
-            self.undo.record(before, step);
+            // A secret never reaches the undo stack.
+            if self.mask.is_none() {
+                self.undo.record(before, step);
+            }
             self.line_changed();
             EditorEvent::Changed
         } else if self.buffer.cursor() == before.cursor {
@@ -1136,9 +1314,15 @@ impl LineEditor {
     }
 
     /// Ctrl+C: hand the line over as abandoned and, by default, start a new, empty one.
+    /// A secret line is always cleared, and its text is not handed over.
     fn interrupt(&mut self) -> EditorEvent {
-        let abandoned = self.buffer.value().to_string();
-        if self.config.interrupt_clears_line && !abandoned.is_empty() {
+        let secret = self.mask.is_some();
+        let abandoned = if secret {
+            String::new()
+        } else {
+            self.buffer.value().to_string()
+        };
+        if (self.config.interrupt_clears_line || secret) && !self.buffer.value().is_empty() {
             self.buffer.clear();
             self.undo.clear();
             self.line_changed();
@@ -1150,7 +1334,9 @@ impl LineEditor {
     /// Enter: hand the line over and start a new, empty one.
     fn submit(&mut self) -> EditorEvent {
         let line = self.buffer.value().to_string();
-        if self.config.auto_history && !(self.config.history_ignore_space && line.starts_with(' '))
+        if self.mask.is_none()
+            && self.config.auto_history
+            && !(self.config.history_ignore_space && line.starts_with(' '))
         {
             self.add_history(&line);
         }

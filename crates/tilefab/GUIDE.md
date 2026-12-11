@@ -1103,6 +1103,63 @@ pub fn main() -> std::io::Result<()> {
 # }
 ```
 
+### Reading a secret
+
+A command that needs a password or a token asks for it on the prompt line:
+`ask_secret(prompt, mask)` (on the `Session` or a `SessionControl`) reads the next line as a
+secret. The line is drawn masked (`Mask::Char('*')`, one symbol per grapheme, or
+`Mask::Hidden`, nothing at all, as `sudo` does); it gets no hint, no completion, and reaches
+neither the history, nor the kill ring, nor the undo stack. The answer is a
+`SessionEvent::Secret`, whose `Debug` output hides the text (read it with `expose` or
+`into_string`), or `SessionEvent::SecretCancelled` when the user presses Ctrl+C (or Ctrl+D on
+an empty secret) or the application calls `cancel_secret`. The echo prints the prompt alone,
+never the text nor its length. Then the prompt line is back to normal, with what the user was
+typing before.
+
+The request is queued with the keys, like every change of the prompt line: keys typed before
+it go to the normal line. tilefab does not wipe the memory that held the secret.
+
+```rust
+# #[cfg(all(feature = "tokio", feature = "testing"))]
+# mod example {
+use tilefab::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use tilefab::{Line, Mask, Session, SessionEvent, SessionOptions, Size};
+
+async fn run() -> std::io::Result<()> {
+    // A simulated terminal (`testing` feature) stands for `Session::open` here.
+    let (mut session, terminal) =
+        Session::open_simulated(SessionOptions::new("> "), Size::new(40, 6))?;
+    let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+
+    session.ask_secret(Line::from("token: "), Mask::Char('*'));
+    for c in "s3cr3t".chars() {
+        terminal.push(key(KeyCode::Char(c)));
+    }
+    terminal.push(key(KeyCode::Enter));
+    match session.next_event().await? {
+        SessionEvent::Secret(token) => {
+            assert_eq!(format!("{token:?}"), "Secret(<redacted>)");
+            assert_eq!(token.expose(), "s3cr3t");
+        }
+        SessionEvent::SecretCancelled => println!("no token given"),
+        other => println!("unexpected: {other:?}"),
+    }
+    session.finish(None).await?;
+    // The echo: the prompt, without the token.
+    assert!(terminal.all_lines().iter().any(|line| line == "token:"));
+    Ok(())
+}
+
+pub fn main() -> std::io::Result<()> {
+    tokio::runtime::Builder::new_current_thread().build()?.block_on(run())
+}
+# }
+# fn main() {
+#     #[cfg(all(feature = "tokio", feature = "testing"))]
+#     example::main().unwrap();
+# }
+```
+
 ## Logs from `tracing`
 
 The logs of a program, and of its dependencies, must go through the terminal too (see

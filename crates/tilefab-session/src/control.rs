@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use tilefab_core::text::Line;
-use tilefab_input::{Completer, Hinter};
+use tilefab_input::{Completer, Hinter, Mask};
 
 use crate::shared::{Item, Shared};
 
@@ -103,6 +103,36 @@ impl SessionControl {
     /// this call has been printed. The terminal history is kept.
     pub fn clear_screen(&self) {
         self.shared.push_if_open(Item::ClearScreen);
+    }
+
+    /// Read the next line as a secret (a password, a token): the prompt line shows `prompt`
+    /// and the text as `mask` draws it, and the answer comes as
+    /// [`SessionEvent::Secret`](crate::SessionEvent::Secret), or
+    /// [`SessionEvent::SecretCancelled`](crate::SessionEvent::SecretCancelled) if the user
+    /// gives up. Then the prompt line is back to normal, with the text the user was typing
+    /// before (the draft).
+    ///
+    /// Queued in order with the keys (rule 1): the keys typed before this call go to the
+    /// normal line, those after it to the secret. While the secret is read, the line editor
+    /// works as [`LineEditor::set_mask`](tilefab_input::LineEditor::set_mask) describes: no
+    /// history, no hint, no completion, no kill ring, no undo. On Enter, the echo
+    /// ([`echo_submitted`](crate::SessionOptions::echo_submitted)) prints the prompt alone,
+    /// never the text nor its length; on Ctrl+C, the prompt and `^C`. Ctrl+D on an empty
+    /// secret abandons it (no [`SessionEvent::Eof`](crate::SessionEvent::Eof)).
+    ///
+    /// Asked while a secret is already being read, it only replaces the prompt and the mask.
+    /// [`set_prompt`](Self::set_prompt) meanwhile changes the normal prompt, shown again
+    /// afterwards.
+    pub fn ask_secret(&self, prompt: Line<'static>, mask: Mask) {
+        self.shared.push_if_open(Item::AskSecret { prompt, mask });
+    }
+
+    /// Abandon the secret being read, if any (an expired request, a lost connection): its
+    /// text is dropped, the prompt line is back to normal, and
+    /// [`SessionEvent::SecretCancelled`](crate::SessionEvent::SecretCancelled) is sent.
+    /// Nothing is printed. Without a secret being read when it is applied, it does nothing.
+    pub fn cancel_secret(&self) {
+        self.shared.push_if_open(Item::CancelSecret);
     }
 
     /// Whether the session still takes changes: false from the start of
