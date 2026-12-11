@@ -44,11 +44,11 @@ tilefab = { path = "crates/tilefab", version = "0.1" }
 # `Terminal::wrap_width` (tilefab-session, and tilefab-demo through tilefab): since 0.1.5.
 tilefab-term = { path = "crates/tilefab-term", version = "0.1.5" }
 tilefab-core = { path = "crates/tilefab-core", version = "0.1" }
-# `LineEditor::set_completer` and `set_hinter` (tilefab-session): since 0.1.5.
-tilefab-input = { path = "crates/tilefab-input", version = "0.1.5" }
+# `LineEditor::set_mask` and `Mask` (tilefab-session, tilefab): since 0.1.6.
+tilefab-input = { path = "crates/tilefab-input", version = "0.1.6" }
 tilefab-widget = { path = "crates/tilefab-widget", version = "0.1" }
-# `SessionControl` (tilefab): since 0.1.7.
-tilefab-session = { path = "crates/tilefab-session", version = "0.1.7" }
+# `SessionControl::ask_secret` and `Secret` (tilefab): since 0.1.8.
+tilefab-session = { path = "crates/tilefab-session", version = "0.1.8" }
 
 color-eyre = "0.6.5"
 # Without the default `derive-more` feature: it pulls `derive_more`, whose proc-macro
