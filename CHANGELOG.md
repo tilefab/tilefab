@@ -9,6 +9,11 @@ break the API).
 
 ## [Unreleased]
 
+## [tilefab 0.1.5] - 2026-12-11
+
+`tilefab-input` 0.1.6, `tilefab-session` 0.1.8 and `tilefab` 0.1.5. The other crates are
+unchanged.
+
 ### Added
 
 - `tilefab-session`: reading a secret (a password, a token) on the prompt line.
