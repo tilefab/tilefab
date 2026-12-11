@@ -32,7 +32,7 @@ mod writer;
 mod tests;
 
 pub use control::SessionControl;
-pub use options::{AfterClose, DEFAULT_OUTPUT_BUDGET, SessionEvent, SessionOptions};
+pub use options::{AfterClose, DEFAULT_OUTPUT_BUDGET, Secret, SessionEvent, SessionOptions};
 pub use session::Session;
 #[cfg(feature = "signals")]
 pub use signals::{FORCE_EXIT_GRACE, SecondSignal, Signal};
@@ -51,6 +51,7 @@ const _: () = {
     assert_send_sync::<SessionWriter>();
     assert_static::<SessionWriter>();
     assert_send_sync::<SessionEvent>();
+    assert_send_sync::<Secret>();
     // Not `Sync`: a completer or a hinter only needs to be `Send`.
     assert_send::<SessionOptions>();
     assert_send_sync::<StatusRow>();

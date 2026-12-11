@@ -36,12 +36,12 @@ pub use tilefab_core::{
 #[cfg(feature = "input")]
 pub use tilefab_input::{
     Candidate, Command as EditorCommand, Completer, Completions, EditorConfig, EditorEvent,
-    EditorStyles, Hinter, History, HistoryHinter, KeyBinding, Keymap, LineEditor,
+    EditorStyles, Hinter, History, HistoryHinter, KeyBinding, Keymap, LineEditor, Mask,
 };
 #[cfg(feature = "tokio")]
 pub use tilefab_session::{
-    AfterClose, DEFAULT_OUTPUT_BUDGET, Session, SessionControl, SessionEvent, SessionOptions,
-    SessionStatus, SessionWriter, StatusRow,
+    AfterClose, DEFAULT_OUTPUT_BUDGET, Secret, Session, SessionControl, SessionEvent,
+    SessionOptions, SessionStatus, SessionWriter, StatusRow,
 };
 #[cfg(all(feature = "tokio", feature = "testing"))]
 pub use tilefab_session::{CapturedLines, CapturedStatus, SimulatedTerminal, StatusUpdate};

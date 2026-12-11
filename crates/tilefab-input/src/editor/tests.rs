@@ -1378,3 +1378,157 @@ fn set_hinter_changes_the_hint_at_once_and_none_removes_it() {
     type_text(&mut e, "a");
     assert_eq!(drawn(&mut e), "> sta!");
 }
+
+/// The first row drawn by `e` after the prompt `> `, and the cursor column.
+fn drawn_secret(e: &mut LineEditor) -> (String, u16) {
+    let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));
+    let cursor = e.render(buf.area(), &mut buf, &Line::from("> ")).unwrap();
+    (buf.lines()[0].trim_end().to_string(), cursor.x)
+}
+
+#[test]
+fn a_secret_is_drawn_as_its_mask() {
+    let mut e = LineEditor::new(EditorConfig::default());
+    e.set_mask(Some(Mask::Char('•')));
+    // One symbol per grapheme: the emoji is one.
+    type_text(&mut e, "pa🤦🏼‍♂️s");
+    assert_eq!(drawn_secret(&mut e), ("> ••••".to_string(), 6));
+    let _ = e.execute(Command::MoveLeft);
+    assert_eq!(drawn_secret(&mut e), ("> ••••".to_string(), 5));
+    // Not one column wide, or never shown: drawn as `*`.
+    e.set_mask(Some(Mask::Char('字')));
+    assert_eq!(drawn_secret(&mut e).0, "> ****");
+    e.set_mask(Some(Mask::Char('\u{7}')));
+    assert_eq!(drawn_secret(&mut e).0, "> ****");
+    // Nothing, and the cursor stays after the prompt.
+    e.set_mask(Some(Mask::Hidden));
+    assert_eq!(drawn_secret(&mut e), ("> ".trim_end().to_string(), 2));
+    e.set_mask(None);
+    assert_eq!(drawn_secret(&mut e).0, "> pa🤦🏼‍♂️s");
+}
+
+#[test]
+fn a_secret_reaches_neither_the_history_nor_the_hints() {
+    let mut e = with_history(&["start alpha"]);
+    e.set_mask(Some(Mask::default()));
+    type_text(&mut e, "st");
+    // No hint drawn, none accepted.
+    assert_eq!(drawn_secret(&mut e).0, "> **");
+    assert_eq!(e.execute(Command::MoveRight), EditorEvent::Ignored);
+    // No browsing nor searching of the history.
+    assert_eq!(e.execute(Command::HistoryPrevious), EditorEvent::Ignored);
+    assert_eq!(e.execute(Command::ReverseSearch), EditorEvent::Ignored);
+    assert_eq!(e.value(), "st");
+    // Not recorded, whatever `auto_history` says.
+    assert_eq!(
+        e.execute(Command::Submit),
+        EditorEvent::Submit("st".to_string())
+    );
+    assert_eq!(e.history().len(), 1);
+    assert_eq!(e.value(), "");
+}
+
+#[test]
+fn a_secret_is_never_completed() {
+    let mut e = completing(&["status"], "");
+    e.set_mask(Some(Mask::default()));
+    type_text(&mut e, "st");
+    assert_eq!(e.execute(Command::Complete), EditorEvent::Ignored);
+    assert_eq!(e.execute(Command::CompletePrevious), EditorEvent::Ignored);
+    assert_eq!(e.value(), "st");
+}
+
+#[test]
+fn a_secret_reaches_neither_the_kill_ring_nor_the_undo_stack() {
+    let mut e = LineEditor::new(EditorConfig::default());
+    e.set_mask(Some(Mask::default()));
+    type_text(&mut e, "abc def");
+    assert_eq!(e.execute(Command::Undo), EditorEvent::Ignored);
+    // A word kill deletes up to the start of the line, and saves nothing.
+    assert_eq!(e.execute(Command::KillWordLeft), EditorEvent::Changed);
+    assert_eq!(e.value(), "");
+    assert_eq!(e.execute(Command::Yank), EditorEvent::Ignored);
+    assert_eq!(e.execute(Command::Undo), EditorEvent::Ignored);
+    e.set_mask(None);
+    assert_eq!(e.execute(Command::Yank), EditorEvent::Ignored);
+    assert_eq!(e.execute(Command::Undo), EditorEvent::Ignored);
+    assert!(e.kill_ring.get(0).is_none());
+}
+
+#[test]
+fn word_commands_on_a_secret_go_to_the_ends_of_the_line() {
+    use Command::*;
+    let cases = [
+        (MoveWordLeft, "ab cd|", "|ab cd"),
+        (MoveWordRight, "|ab cd", "ab cd|"),
+        (KillWordLeft, "ab c|d", "|d"),
+        (KillBigWordLeft, "ab c|d", "|d"),
+        (KillToStart, "ab c|d", "|d"),
+        (KillWordRight, "a|b cd", "a|"),
+        (KillToEnd, "a|b cd", "a|"),
+        (KillLine, "a|b cd", "|"),
+        (TransposeChars, "ab|", "ab|"),
+        (TransposeWords, "ab cd|", "ab cd|"),
+        (UpcaseWord, "|ab", "|ab"),
+        (CapitalizeWord, "|ab", "|ab"),
+        (DowncaseWord, "|AB", "|AB"),
+    ];
+    for (command, before, after) in cases {
+        let mut e = editor(before);
+        e.set_mask(Some(Mask::default()));
+        let _ = e.execute(command);
+        assert_eq!(shown(&e), after, "{command:?} on {before:?}");
+    }
+}
+
+#[test]
+fn ctrl_c_on_a_secret_always_clears_it_and_hands_over_nothing() {
+    let mut e = LineEditor::new(EditorConfig::default().interrupt_clears_line(false));
+    e.set_mask(Some(Mask::Hidden));
+    type_text(&mut e, "hunter2");
+    assert_eq!(
+        e.execute(Command::Interrupt),
+        EditorEvent::Interrupt {
+            abandoned: String::new()
+        }
+    );
+    assert_eq!(e.value(), "");
+}
+
+#[test]
+fn the_debug_output_of_a_secret_shows_nothing_of_it() {
+    let mut e = LineEditor::new(EditorConfig::default());
+    e.set_mask(Some(Mask::default()));
+    type_text(&mut e, "hunter2");
+    let debug = format!("{e:?}");
+    assert!(!debug.contains("hunter2"), "{debug}");
+    assert!(!debug.contains('7'), "no length nor cursor: {debug}");
+}
+
+#[test]
+fn setting_a_mask_closes_the_menu_and_the_search() {
+    let mut e = completing(&["status", "stop"], "st");
+    let _ = e.execute(Command::Complete);
+    assert!(menu_open(&e));
+    e.set_mask(Some(Mask::default()));
+    assert!(!menu_open(&e));
+    assert_eq!(e.extra_rows(40), 0);
+    assert_eq!(e.value(), "status");
+
+    let mut e = with_history(&["start alpha"]);
+    type_text(&mut e, "x");
+    let _ = e.execute(Command::ReverseSearch);
+    type_text(&mut e, "alp");
+    e.set_mask(Some(Mask::default()));
+    assert!(matches!(e.mode, Mode::Normal));
+    assert_eq!(e.value(), "start alpha");
+}
+
+#[test]
+fn a_paste_into_a_secret_is_inserted_and_not_undoable() {
+    let mut e = LineEditor::new(EditorConfig::default());
+    e.set_mask(Some(Mask::default()));
+    assert_eq!(e.paste("to\nken"), EditorEvent::Changed);
+    assert_eq!(e.value(), "to ken");
+    assert_eq!(e.execute(Command::Undo), EditorEvent::Ignored);
+}
