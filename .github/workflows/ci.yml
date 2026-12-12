@@ -56,7 +56,7 @@ jobs:
       # cargo-semver-checks must read the rustdoc JSON of the pinned toolchain (update it
       # with rust-toolchain.toml). The versions are also in tools/ci.sh.
       - name: Install cargo-deny and cargo-semver-checks
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-deny@0.21.0,cargo-semver-checks@0.51.0
 
