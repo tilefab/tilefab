@@ -4,6 +4,9 @@
 //! It interprets only sequences emitted by our backend: cursor movement (`H`, `A`, `B`, `G`),
 //! clearing (`J`, `K`), scroll region (`r`), scrolling (`S`, `T`), line feeds,
 //! cursor visibility (`?25`), synchronized updates (`?2026`), and styles (`m`, ignored).
+//! Like a terminal, it tells an erased cell (never written, or cleared by `J`, `K`, a scroll)
+//! from a printed space: lines ([`Sim::screen_lines`], the scrollback) lose their erased end
+//! but keep the spaces printed at their end, which a terminal keeps as content.
 //! It keeps scrollback and statistics for each synchronized block, checked
 //! by the flicker prevention tests.
 //!
@@ -33,7 +36,8 @@ pub struct BlockStats {
     pub scrolled: u32,
     /// `ESC[2J` or `ESC[J` (clear to bottom) seen in the block.
     pub erased_screen: bool,
-    /// Screen rows where at least one character was written.
+    /// Screen rows where at least one character was written, or erased by `ESC[K` (to the
+    /// end of the line, after the written part of a row).
     pub rows_written: BTreeSet<u16>,
     /// Rows cleared by `ESC[2K`.
     pub rows_erased: BTreeSet<u16>,
@@ -83,8 +87,25 @@ pub struct Sim {
     pub lenient: bool,
 }
 
+/// An erased cell: never written, or cleared. Shown as a space inside a line, dropped at its
+/// end (see the module header). A cell never holds a control character, so no printed
+/// cell is mistaken for it.
+const ERASED: &str = "\0";
+
 fn blank_row(width: u16) -> Vec<String> {
-    vec![" ".to_string(); width as usize]
+    vec![ERASED.to_string(); width as usize]
+}
+
+/// The text of a screen row: its erased end dropped, the other erased cells as spaces.
+fn row_text(row: &[String]) -> String {
+    let end = row
+        .iter()
+        .rposition(|cell| cell != ERASED)
+        .map_or(0, |x| x + 1);
+    row[..end]
+        .iter()
+        .map(|cell| if cell == ERASED { " " } else { cell.as_str() })
+        .collect()
 }
 
 /// A screen row showing `text` (a scrollback line pulled back), padded with blanks.
@@ -96,7 +117,7 @@ fn text_row(text: &str, width: u16) -> Vec<String> {
             row.push(String::new());
         }
     }
-    row.resize(width as usize, " ".to_string());
+    row.resize(width as usize, ERASED.to_string());
     row
 }
 
@@ -133,13 +154,11 @@ impl Sim {
         }
     }
 
-    /// Screen lines, without trailing spaces.
+    /// Screen lines, without their erased end: spaces printed at the end of a line stay
+    /// (see the module header).
     #[must_use]
     pub fn screen_lines(&self) -> Vec<String> {
-        self.screen
-            .iter()
-            .map(|row| row.concat().trim_end().to_string())
-            .collect()
+        self.screen.iter().map(|row| row_text(row)).collect()
     }
 
     /// Scrollback followed by the screen, without trailing blank lines.
@@ -180,21 +199,21 @@ impl Sim {
         if growth == Growth::PullScrollback {
             while self.screen.len() > height as usize
                 && self.cursor.1 as usize + 1 < self.screen.len()
-                && self
-                    .screen
-                    .last()
-                    .is_some_and(|row| row.iter().all(|cell| cell.trim().is_empty()))
+                && self.screen.last().is_some_and(|row| {
+                    row.iter()
+                        .all(|cell| cell == ERASED || cell.trim().is_empty())
+                })
             {
                 self.screen.pop();
             }
         }
         for row in &mut self.screen {
-            row.resize(width as usize, " ".to_string());
+            row.resize(width as usize, ERASED.to_string());
         }
         while self.screen.len() > height as usize {
             // Top lines enter scrollback, as on a real terminal.
             let row = self.screen.remove(0);
-            self.scrollback.push(row.concat().trim_end().to_string());
+            self.scrollback.push(row_text(&row));
             self.cursor.1 = self.cursor.1.saturating_sub(1);
         }
         while self.screen.len() < height as usize {
@@ -317,7 +336,7 @@ impl Sim {
         for _ in 0..n {
             let row = self.screen.remove(top as usize);
             if saved {
-                self.scrollback.push(row.concat().trim_end().to_string());
+                self.scrollback.push(row_text(&row));
             }
             self.screen.insert(bottom as usize, blank_row(self.width));
         }
@@ -414,7 +433,7 @@ impl Sim {
                     // `ESC[J`: from the cursor to the screen bottom.
                     let (x, y) = (self.cursor.0 as usize, self.cursor.1 as usize);
                     for cell in &mut self.screen[y][x..] {
-                        *cell = " ".to_string();
+                        *cell = ERASED.to_string();
                     }
                     for row in &mut self.screen[y + 1..] {
                         *row = blank_row(self.width);
@@ -423,13 +442,22 @@ impl Sim {
             }
             (false, b'K') => {
                 self.note_outside(&seq.raw);
-                assert_eq!(
-                    seq.params.first().copied().flatten(),
-                    Some(2),
-                    "only ESC[2K is handled"
-                );
-                self.screen[self.cursor.1 as usize] = blank_row(self.width);
-                self.current.rows_erased.insert(self.cursor.1);
+                let (x, y) = (self.cursor.0 as usize, self.cursor.1);
+                match seq.params.first().copied().flatten() {
+                    // `ESC[K`: from the cursor to the end of the line.
+                    None | Some(0) => {
+                        for cell in &mut self.screen[y as usize][x..] {
+                            *cell = ERASED.to_string();
+                        }
+                        self.current.rows_written.insert(y);
+                    }
+                    // `ESC[2K`: the whole line.
+                    Some(2) => {
+                        self.screen[y as usize] = blank_row(self.width);
+                        self.current.rows_erased.insert(y);
+                    }
+                    Some(other) => panic!("ESC[{other}K is not handled by the simulator"),
+                }
             }
             (false, b'r') => {
                 self.note_outside(&seq.raw);

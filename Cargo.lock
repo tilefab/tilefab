@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "crossterm",
  "stats_alloc",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "tilefab-term"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "crossterm",
  "proptest",

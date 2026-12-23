@@ -71,6 +71,8 @@ pub enum ClearType {
     AfterCursor,
     /// The entire cursor line (`ESC[2K`).
     CurrentLine,
+    /// From the cursor to the end of its line (`ESC[K`).
+    UntilNewLine,
 }
 
 /// Set the scroll region: rows `top` through `bottom`, inclusive (zero-based).
@@ -377,12 +379,52 @@ impl<W: Write> Backend<W> {
         &mut self,
         content: impl IntoIterator<Item = (u16, u16, &'a Cell)>,
     ) -> io::Result<()> {
+        self.draw_trimmed(content, |_| u16::MAX)
+    }
+
+    /// [`Backend::draw`], with the blank end of each row erased instead of written:
+    /// `blank_from(y)` is the column from which row `y` of the target is made of unstyled
+    /// spaces up to the right edge. The cells given from that column on are not printed:
+    /// the first one becomes one erase to the end of the line (`ESC[K`) from that column,
+    /// at the default style. A printed space is content for the terminal (copy and paste,
+    /// scrollback, reflow), an erased cell is not.
+    ///
+    /// `blank_from` is called once per row, in the order of the cells.
+    pub(crate) fn draw_trimmed<'a>(
+        &mut self,
+        content: impl IntoIterator<Item = (u16, u16, &'a Cell)>,
+        mut blank_from: impl FnMut(u16) -> u16,
+    ) -> io::Result<()> {
         let mut pen = Pen::DEFAULT;
         // Cursor position after the last write; `None` = unknown.
         let mut next: Option<(u16, u16)> = None;
+        // The row of the last cell, its blank end, and whether that end was erased.
+        let mut row: Option<(u16, u16, bool)> = None;
 
         for (x, y, cell) in content {
             if cell.is_continuation() {
+                continue;
+            }
+            let (_, from, erased) = match row {
+                Some(current @ (r, _, _)) if r == y => current,
+                _ => (y, blank_from(y), false),
+            };
+            row = Some((y, from, erased));
+            if x >= from {
+                if !erased {
+                    if next != Some((from, y)) {
+                        self.move_to(from, y)?;
+                    }
+                    // The erase fills with the current background: the default one.
+                    if pen != Pen::DEFAULT {
+                        queue!(self.out()?, SetGraphicRendition(SGR_RESET))?;
+                        pen = Pen::DEFAULT;
+                    }
+                    queue!(self.out()?, Clear(CtClearType::UntilNewLine))?;
+                    // The erase does not move the cursor.
+                    next = Some((from, y));
+                    row = Some((y, from, true));
+                }
                 continue;
             }
             // Move only if the cell is not immediately after the previous one.
@@ -568,6 +610,7 @@ impl<W: Write> Backend<W> {
             ClearType::All => CtClearType::All,
             ClearType::AfterCursor => CtClearType::FromCursorDown,
             ClearType::CurrentLine => CtClearType::CurrentLine,
+            ClearType::UntilNewLine => CtClearType::UntilNewLine,
         };
         queue!(self.out()?, Clear(what))
     }
@@ -851,7 +894,8 @@ mod tests {
         b.clear(ClearType::All).unwrap();
         b.clear(ClearType::AfterCursor).unwrap();
         b.clear(ClearType::CurrentLine).unwrap();
-        assert_eq!(out(&b), "\x1b[2J\x1b[J\x1b[2K");
+        b.clear(ClearType::UntilNewLine).unwrap();
+        assert_eq!(out(&b), "\x1b[2J\x1b[J\x1b[2K\x1b[K");
     }
 
     #[test]

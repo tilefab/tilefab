@@ -1356,3 +1356,65 @@ fn a_failed_cursor_query_after_a_resize_erases_no_line() {
         }
     }
 }
+
+/// A short log line inserted where a longer viewport row stood must not leave written
+/// spaces after its text: they become content in the terminal (copy/paste, scrollback).
+#[test]
+fn short_log_over_a_longer_task_row_writes_no_trailing_spaces() {
+    let mut rig = at_bottom(ScrollMode::Screen);
+    rig.commit(
+        &[],
+        &["task #1 running xxxxxxxxxx", "beta 20%", "gamma 5%", ">"],
+    );
+    rig.commit(&["done"], &["beta 20%", "gamma 5%", ">"]);
+    let bytes = String::from_utf8_lossy(&rig.last).to_string();
+    let at = bytes.find("done").expect("inserted line written");
+    // The rest of the inserted row, up to the move back to the viewport (CSI n B).
+    let after = &bytes[at + 4..];
+    let row = &after[..after.find('B').unwrap_or(after.len())];
+    let spaces = row.matches(' ').count();
+    assert_eq!(
+        spaces, 0,
+        "spaces written after the inserted line: {spaces}; {row:?}"
+    );
+    // The end of the old row is erased right after the text, without a move.
+    assert!(
+        bytes.contains("done\x1b[K"),
+        "no erase right after the inserted line: {bytes:?}"
+    );
+}
+
+/// The simulator keeps printed spaces at the end of a line, as a terminal does: the log
+/// lines, on screen then in the scrollback, end with their text in every scroll mode.
+#[test]
+fn log_lines_over_longer_viewport_rows_end_with_their_text_in_the_scrollback() {
+    for mode in [ScrollMode::Screen, ScrollMode::Region, ScrollMode::Fallback] {
+        let mut rig = at_bottom(mode);
+        rig.commit(
+            &[],
+            &[
+                "task #1 running xxxxxxxxxx",
+                "task #2 running yyyy",
+                "gamma 5%",
+                ">",
+            ],
+        );
+        rig.commit(&["done #1"], &["task #2 running yyyy", "gamma 5%", ">"]);
+        rig.commit(&["#2"], &["gamma 5%", ">"]);
+        // Push everything into the scrollback.
+        for i in 0..H {
+            rig.commit(&[&format!("log {i}")], &[">"]);
+        }
+        let lines = rig.sim.all_lines();
+        for wanted in ["done #1", "#2"] {
+            assert!(
+                lines.iter().any(|line| line == wanted),
+                "mode {mode:?}: {wanted:?} not found as a whole line in {lines:#?}"
+            );
+        }
+        assert!(
+            lines.iter().all(|line| !line.ends_with(' ')),
+            "mode {mode:?}: a line ends with written spaces: {lines:#?}"
+        );
+    }
+}
