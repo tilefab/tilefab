@@ -4,7 +4,7 @@
 
 use std::io::{self, Write};
 
-use super::{RenderedFrame, Terminal};
+use super::{RenderedFrame, Terminal, blank_from};
 use crate::backend::ClearType;
 use crate::viewport::{CommitPlan, ScrollMode, plan_commit};
 use tilefab_core::buffer::Cell;
@@ -249,10 +249,11 @@ impl<W: Write> Terminal<W> {
     /// the logs fill). Return whether anything was written (the real cursor moved).
     fn write_commit(&mut self, erase: std::ops::Range<u16>) -> io::Result<bool> {
         let mut last_row = None;
-        self.backend.draw(
+        self.backend.draw_trimmed(
             self.target
                 .diff_iter(&self.model)
                 .inspect(|&(_, y, _)| last_row = Some(y)),
+            |y| blank_from(&self.target, y),
         )?;
         let mut written = false;
         if let Some(y) = last_row {
@@ -275,10 +276,11 @@ impl<W: Write> Terminal<W> {
     /// the viewport). Return whether the real cursor moved.
     fn commit_in_place(&mut self) -> io::Result<bool> {
         let mut last_row = None;
-        self.backend.draw(
+        self.backend.draw_trimmed(
             self.next
                 .diff_iter(&self.previous)
                 .inspect(|&(_, y, _)| last_row = Some(y)),
+            |y| blank_from(&self.next, y),
         )?;
         if let Some(y) = last_row {
             self.cursor_row = y;

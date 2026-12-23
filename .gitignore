@@ -89,5 +89,8 @@ tools/backup.sh
 # Private construction documents are maintained locally, outside the repository.
 /specifications/
 
+# Code audit reports describe weaknesses of the project: kept local, never published.
+/audits/
+
 # Do not blanket-ignore logs, JSON, images or archives: they can be useful fixtures
 # or documentation.

@@ -9,6 +9,28 @@ break the API).
 
 ## [Unreleased]
 
+## [tilefab 0.1.6] - 2026-12-23
+
+`tilefab-term` 0.1.6 and `tilefab` 0.1.6. The other crates are unchanged.
+
+### Added
+
+- `tilefab-term`: `ClearType::UntilNewLine`, the erase from the cursor to the end of its line
+  (`ESC[K`).
+
+### Fixed
+
+- `tilefab-term`: the blank end of a row is erased (`ESC[K`) instead of written over with
+  spaces. A line inserted above the viewport where a longer viewport row stood
+  (`ScrollMode::Screen`) used to end with spaces, which terminals keep as content: they showed
+  up in a copy and paste and stayed in the scrollback. The same goes for the frames of the
+  viewport and of the fullscreen mode. A blank with a style (a background color, an
+  inversion…) is still written, and the erase comes at the default style.
+- `tilefab`: requires `tilefab-term` 0.1.6, for the fix above.
+- `tilefab-term` (`testing` feature): `Sim` tells an erased cell from a printed space, like a
+  terminal: `Sim::screen_lines` and the scrollback keep the spaces printed at the end of a
+  line, and the simulator handles `ESC[K`.
+
 ## [tilefab 0.1.5] - 2026-12-11
 
 `tilefab-input` 0.1.6, `tilefab-session` 0.1.8 and `tilefab` 0.1.5. The other crates are
@@ -201,7 +223,9 @@ history.
 - `tilefab-quickstart`: the program of the quickstart, `cargo install tilefab-quickstart`: a
   progress bar at the bottom of the terminal, log lines above it.
 
-[Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.4...HEAD
+[Unreleased]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.6...HEAD
+[tilefab 0.1.6]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.5...tilefab-v0.1.6
+[tilefab 0.1.5]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.4...tilefab-v0.1.5
 [tilefab 0.1.4]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.3...tilefab-v0.1.4
 [tilefab 0.1.3]: https://github.com/tilefab/tilefab/compare/tilefab-v0.1.1...tilefab-v0.1.3
 [tilefab-term 0.1.2]: https://github.com/tilefab/tilefab/compare/tilefab-term-v0.1.1...tilefab-term-v0.1.2

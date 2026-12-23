@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use super::*;
 use tilefab_core::convert::saturating_u16;
-use tilefab_core::style::Style;
+use tilefab_core::style::{Color, Style};
 use tilefab_core::text::Line;
 
 fn terminal(width: u16, height: u16) -> Terminal<Vec<u8>> {
@@ -52,7 +52,7 @@ fn a_wide_symbol_set_in_place_without_its_continuation_is_drawn_as_a_space() {
 }
 
 #[test]
-fn a_continuation_copied_elsewhere_is_drawn_as_a_space() {
+fn a_continuation_copied_elsewhere_is_drawn_as_a_blank() {
     let mut term = terminal(4, 1);
     term.draw(|f| f.render_widget("界cd", f.area())).unwrap();
     take(&mut term);
@@ -64,7 +64,8 @@ fn a_continuation_copied_elsewhere_is_drawn_as_a_space() {
         *f.buffer_mut().get_mut(3, 0) = continuation;
     })
     .unwrap();
-    assert_eq!(take(&mut term), "\x1b[?2026h\x1b[1;4H \x1b[?2026l");
+    // A blank at the end of the row: erased, not written.
+    assert_eq!(take(&mut term), "\x1b[?2026h\x1b[1;4H\x1b[K\x1b[?2026l");
 }
 
 #[test]
@@ -77,12 +78,60 @@ fn only_changed_cells_are_rewritten() {
 }
 
 #[test]
-fn content_that_disappears_is_erased_with_spaces() {
+fn content_that_disappears_at_the_end_of_a_row_is_erased_not_written_over() {
     let mut term = terminal(4, 1);
     term.draw(|f| f.render_widget("ab", f.area())).unwrap();
     take(&mut term);
     term.draw(|f| f.render_widget("a", f.area())).unwrap();
+    // A printed space would be content for the terminal (copy and paste, scrollback).
+    assert_eq!(take(&mut term), "\x1b[?2026h\x1b[1;2H\x1b[K\x1b[?2026l");
+}
+
+#[test]
+fn content_that_disappears_inside_a_row_is_written_over_with_spaces() {
+    let mut term = terminal(4, 1);
+    term.draw(|f| f.render_widget("abc", f.area())).unwrap();
+    take(&mut term);
+    term.draw(|f| f.render_widget("a c", f.area())).unwrap();
     assert_eq!(take(&mut term), "\x1b[?2026h\x1b[1;2H \x1b[?2026l");
+}
+
+#[test]
+fn a_blank_end_after_changed_text_is_erased_right_after_it() {
+    let mut term = terminal(8, 1);
+    term.draw(|f| f.render_widget("abc defg", f.area()))
+        .unwrap();
+    take(&mut term);
+    term.draw(|f| f.render_widget("xyz", f.area())).unwrap();
+    // The space at column 3 is already on screen: the erase starts there, with no move.
+    assert_eq!(take(&mut term), "\x1b[?2026h\x1b[1;1Hxyz\x1b[K\x1b[?2026l");
+}
+
+#[test]
+fn a_styled_blank_end_is_written_and_the_erase_comes_at_the_default_style() {
+    let mut term = terminal(6, 1);
+    term.draw(|f| f.render_widget("abcdef", f.area())).unwrap();
+    take(&mut term);
+    term.draw(|f| {
+        f.buffer_mut()
+            .set_string(0, 0, "a ", Style::default().bg(Color::Blue));
+    })
+    .unwrap();
+    // The blue blank is content; the erase after it must not fill with blue.
+    assert_eq!(
+        take(&mut term),
+        "\x1b[?2026h\x1b[1;1H\x1b[48;5;4ma \x1b[0m\x1b[K\x1b[?2026l"
+    );
+}
+
+#[test]
+fn a_wide_character_ending_a_row_keeps_its_continuation() {
+    let mut term = terminal(4, 1);
+    term.draw(|f| f.render_widget("abcd", f.area())).unwrap();
+    take(&mut term);
+    term.draw(|f| f.render_widget("ab界", f.area())).unwrap();
+    // The continuation in the last column is not a blank: nothing to erase.
+    assert_eq!(take(&mut term), "\x1b[?2026h\x1b[1;3H界\x1b[?2026l");
 }
 
 #[test]
@@ -792,7 +841,7 @@ fn a_replaced_buffer_in_fullscreen_is_an_error_not_a_panic() {
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     // The frame is drawn blank: "hi" is erased, in a closed synchronized block.
-    assert_eq!(take(&mut term), "\x1b[?2026h\x1b[1;1H  \x1b[?2026l");
+    assert_eq!(take(&mut term), "\x1b[?2026h\x1b[1;1H\x1b[K\x1b[?2026l");
     // The next frame draws normally.
     term.draw(|f| f.render_widget("ok", f.area())).unwrap();
     assert_eq!(*term.buffer(), Buffer::with_lines(["ok    ", "      "]));

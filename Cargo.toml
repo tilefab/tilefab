@@ -42,7 +42,7 @@ categories = ["command-line-interface"]
 # has it, so that a lockfile holding an older one is updated instead of failing to build.
 tilefab = { path = "crates/tilefab", version = "0.1" }
 # `Terminal::wrap_width` (tilefab-session, and tilefab-demo through tilefab): since 0.1.5.
-tilefab-term = { path = "crates/tilefab-term", version = "0.1.5" }
+tilefab-term = { path = "crates/tilefab-term", version = "0.1.6" }
 tilefab-core = { path = "crates/tilefab-core", version = "0.1" }
 # `LineEditor::set_mask` and `Mask` (tilefab-session, tilefab): since 0.1.6.
 tilefab-input = { path = "crates/tilefab-input", version = "0.1.6" }

@@ -91,6 +91,7 @@ use crate::backend::{Backend, ClearType};
 use crate::viewport::{ScrollMode, TerminalOptions, Viewport};
 use commit::frame_area;
 use tilefab_core::buffer::{Buffer, Cell};
+use tilefab_core::convert::saturating_u16;
 use tilefab_core::layout::{Position, Rect, Size};
 use tilefab_core::widget::{StatefulWidget, Widget};
 
@@ -132,6 +133,25 @@ fn capped(size: Size, viewport: Viewport) -> Size {
 /// at least 1.
 fn max_viewport_height(screen: Size) -> u16 {
     screen.height.clamp(1, MAX_SCREEN_HEIGHT)
+}
+
+/// The column from which row `y` of `buffer` holds only unstyled spaces up to its right
+/// edge (the right edge itself when its last cell is not one): what
+/// [`Backend::draw_trimmed`](crate::backend::Backend::draw_trimmed) erases instead of
+/// writing. A styled blank (a background color, an inversion…) is content: it ends the
+/// blank part, as does the continuation of a wide character. On a terminal wider than
+/// [`MAX_SCREEN_WIDTH`], the erase also reaches the columns past the buffer.
+pub(super) fn blank_from(buffer: &Buffer, y: u16) -> u16 {
+    let area = buffer.area();
+    let width = usize::from(area.width);
+    let start = usize::from(y - area.y) * width;
+    let row = &buffer.content()[start..start + width];
+    let blank = Cell::default();
+    let filled = row
+        .iter()
+        .rposition(|cell| *cell != blank)
+        .map_or(0, |x| x + 1);
+    area.x + saturating_u16(filled)
 }
 
 /// View of the current buffer passed to the rendering function of `Terminal::draw`.
@@ -466,10 +486,11 @@ impl<W: Write> Terminal<W> {
             self.damaged = false;
         }
         let mut changed = false;
-        self.backend.draw(
+        self.backend.draw_trimmed(
             self.next
                 .diff_iter(&self.previous)
                 .inspect(|_| changed = true),
+            |y| blank_from(&self.next, y),
         )?;
         self.place_cursor(wanted_cursor, changed)?;
 
